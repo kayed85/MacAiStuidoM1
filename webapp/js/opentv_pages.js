@@ -70,10 +70,27 @@ function _otvItems() {
   return [...cases, ...comm, ...ptpls, ...cats, ...skills];
 }
 
+function _resolvePreferredVideoEngine() {
+  try {
+    const otv = localStorage.getItem('phos_otv_engine');
+    if (otv === 'h3' || otv === 'ltx' || otv === 'auto') return otv;
+  } catch (e) {}
+  if (typeof _savedVideoEngine === 'function') {
+    try { if (_savedVideoEngine() === 'h3') return 'h3'; } catch (e) {}
+  }
+  if (typeof currentEngine === 'function' && currentEngine() === 'h3') return 'h3';
+  return 'ltx';
+}
+
+function otvOnEngineChange(val) {
+  try { localStorage.setItem('phos_otv_engine', val); } catch (e) {}
+  otvPageRender();
+}
+
 function _syncPageEngine(selectId) {
   const sel = document.getElementById(selectId);
   if (!sel) return 'ltx';
-  const cur = (typeof currentEngine === 'function' && currentEngine() === 'h3') ? 'h3' : 'ltx';
+  const cur = _resolvePreferredVideoEngine();
   sel.value = cur;
   return cur;
 }
@@ -267,8 +284,8 @@ const WF_PRESETS = {
 };
 
 async function workflowsPageEnter() {
-  const cur = (typeof currentEngine === 'function' && currentEngine() === 'h3') ? 'h3' : 'ltx';
-  if (!_wfCurrent.id) _wfCurrent.engine = cur;
+  const cur = _resolvePreferredVideoEngine();
+  if (!_wfCurrent.id) _wfCurrent.engine = (cur === 'h3' ? 'h3' : 'ltx');
   try {
     const r = await (await fetch('/workflows/list')).json();
     if (r && r.ok) _wfList = r.workflows || [];
@@ -704,7 +721,7 @@ async function otvRunAiEdit(dest, btn) {
 }
 
 Object.assign(globalThis, {
-  templatesPageEnter, otvPageRender, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
+  templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
   otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
   phosEnhanceEl, wfEnhanceNode, wfAiRewriteAll,
