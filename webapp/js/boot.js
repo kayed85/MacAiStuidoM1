@@ -160,6 +160,13 @@ function siteLinkApply(a) {
   const onLink = (e) => {
     if (e.type === 'auxclick' && e.button !== 1) return;
     if (e.type === 'click' && typeof e.button === 'number' && e.button !== 0 && e.button !== 1) return;
+    // Credits also appear in dynamically rendered songs, help and the fullscreen player.
+    const publisher = e.target?.closest?.('a[href="https://acemusic.ai"], a[data-ace-licence]');
+    if (publisher && typeof openExternal === 'function') {
+      e.preventDefault();
+      openExternal(publisher.href);
+      return;
+    }
     const a = e.target && e.target.closest ? e.target.closest('a[data-utm-campaign]') : null;
     if (a) siteLinkApply(a);
     // Anonymous count of every Get Pro / pricing link click and which surface (owner, 8 Nov 2026;
@@ -177,9 +184,15 @@ function siteLinkApply(a) {
         // data-pro-where names the surface when utm_content carries something else (What's new: the version).
         const where = (a.dataset.proWhere || a.dataset.utmContent || '').replace(/-/g, '_');
         // The Pro window's plan buttons and What's new's offer links also say which plan (monthly, yearly, founding);
-        // nothing else rides along.
+        // the post-render speed-up note carries which lane led to the click; nothing else rides along.
         const plan = (where === 'pro_modal' || where === 'whats_new') && ['monthly', 'yearly', 'founding', 'founding_cny', 'year_cny_wechat'].includes(a.dataset.plan) ? a.dataset.plan : null;
-        if (where && where !== 'speedup_line') _uiEvent('pro_click', plan ? {where, action: 'get', plan} : {where, action: 'get'});
+        const lane = (where === 'pro_hint' && a.dataset.proLane) ? String(a.dataset.proLane).trim() : null;
+        if (where && where !== 'speedup_line') {
+          const payload = {where, action: 'get'};
+          if (plan) payload.plan = plan;
+          if (lane) payload.lane = lane;
+          _uiEvent('pro_click', payload);
+        }
       }
     }
   };
@@ -886,6 +899,12 @@ function updateModelCredit(path) {
     // and fall through to the form's own model (BOOT.model below).
     const onAudioTab = document.body.dataset.workflow === 'audio';
     if (entry && entry.kind === 'audio' && entry.engine === 'music' && onAudioTab) {
+      if (entry.music?.music_engine === 'ace_music') {
+        el.textContent = T('ace.name', 'ACE Music');
+        el.title = T('ace.name', 'ACE Music');
+        el.href = 'https://acemusic.ai';
+        return;
+      }
       // The slot is a short chip beside the Now/Queue tabs: the full credit
       // lives in the tooltip and on the Compose form.
       el.textContent = T('boot.yue2_mlx_by_vanch007', 'YuE2 · MLX by vanch007');

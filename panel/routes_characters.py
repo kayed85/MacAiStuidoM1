@@ -453,11 +453,10 @@ def post_character_generate(h, path, qs, ctype) -> None:
         # make_job's character branch then routes the PACK to q8.
         "quality": [quality],
         "temporal_mode": ["native"],
-        # HQ TeaCache default — 1.8 is the empirical sweet spot for
-        # character mode (see make_job comment). Reverted from 1.0
-        # after the 2026-05-20 chartest v3 diagnostic confirmed 1.0
-        # produces specks + slower wall than 1.8.
-        "teacache_thresh": [_val("teacache_thresh", "1.8")],
+        # HQ TeaCache default: leave blank unless caller explicitly overrides so
+        # make_job applies the generation-appropriate default (0.0/OFF on LTX-2.5
+        # to avoid LTX-2.3 coefficient ghosting #2699; 1.8 on LTX-2.3).
+        "teacache_thresh": [_val("teacache_thresh", "")],
         "cfg_scale": [_val("cfg_scale", "3.0")],
         "bongmath_max_iter": [_val("bongmath_max_iter", "100")],
         # skip-step entries removed (v4.0.5): make_job no longer
@@ -499,6 +498,8 @@ def post_character_generate(h, path, qs, ctype) -> None:
     job_form["prompt_body"] = [prompt]
     try:
         job = P.make_job(job_form)
+    except P.ReferencesRequestError as exc:
+        h._json({"ok": False, **exc.refusal}, 400); return
     except P.CharacterRequestError as exc:
         # A bundle can become incomplete after the grid was drawn
         # (for example its audio LoRA is moved between click and
@@ -508,6 +509,9 @@ def post_character_generate(h, path, qs, ctype) -> None:
     _h3_ref = P.h3_job_settings_refusal(job.get("params") or {})
     if _h3_ref:
         h._json({"error": _h3_ref[1], "code": _h3_ref[0]}, 400); return
+    refusal = P.h3_refs_refusal(job["params"])
+    if refusal:
+        h._json(refusal, 400); return
     # H71: refuse before queueing when the base video model is missing so the UI
     # can offer a one-click download instead of failing after its turn.
     _base = P.base_models_refusal(job.get("params") or {})

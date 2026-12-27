@@ -469,9 +469,12 @@ function updateModelsCard(s) {
   // loads `transformer-dev.safetensors` for CFG-guided denoise; Q4 doesn't
   // ship it after the Y1.024 download trim, so surface the same CTA here.
   const _onH3 = document.body.dataset.engine === 'h3';
-  const needsQ8 = (!_onH3 && (currentMode === 'keyframe' || currentMode === 'extend'))
-                || (!_onH3 && _qualityUsesHq(document.getElementById('quality').value));
-  if (needsQ8 && !q8Ok && tier.allows_q8 !== false) {
+  const _needsKfExt = !_onH3 && (currentMode === 'keyframe' || currentMode === 'extend');
+  const _needsHq = !_onH3 && _qualityUsesHq(document.getElementById('quality').value);
+  const needsQ8 = _needsKfExt || _needsHq;
+  const allowsHigh = (tier.allows_high !== undefined) ? !!tier.allows_high : (tier.allows_q8 !== false);
+  const tierAllowsQ8Need = (_needsHq && allowsHigh) || (_needsKfExt && tier.allows_q8 !== false);
+  if (needsQ8 && !q8Ok && tierAllowsQ8Need) {
     if (dismissed) { card.style.display = 'none'; return; }
     card.style.display = '';
     card.classList.add('state-warn', 'dismissible');
@@ -683,7 +686,8 @@ function applyTierGates(tier) {
   // Both layers can disable — we OR them together via a class.
   const highBtn = document.getElementById('qualityHigh');
   if (highBtn) {
-    if (!tier.allows_q8) {
+    const allowsHigh = (tier.allows_high !== undefined) ? !!tier.allows_high : !!tier.allows_q8;
+    if (!allowsHigh) {
       highBtn.classList.add('disabled');
       highBtn.title = T('settings.off_on_the_tier_the', 'Off on the {label} tier · the high-quality model needs more memory than this Mac has', {label: tier.label});
     } else {
@@ -765,8 +769,8 @@ function openTierModal() {
       {
         title: T('settings.high_quality', 'High quality'),
         desc: T('settings.bigger_model_two_stage_denoising', 'Bigger model, two-stage denoising, sharper faces. Needs the optional Q8 download.'),
-        on: !!t.allows_q8,
-        size: sizeLine(!!t.allows_q8, 0, T('settings.needs_more_memory_than_this', 'Needs more memory than this Mac has')),
+        on: (t.allows_high !== undefined) ? !!t.allows_high : !!t.allows_q8,
+        size: sizeLine((t.allows_high !== undefined) ? !!t.allows_high : !!t.allows_q8, 0, T('settings.needs_more_memory_than_this', 'Needs more memory than this Mac has')),
         time: tt.high,
       },
       {
@@ -1586,28 +1590,49 @@ function openMacAppSettings() {
 // ---- Appearance ------------------------------------------------------------
 // A browser preference, not a panel setting: two people can look at the same
 // panel in two rooms. `system` re-applies live when the Mac switches.
+const _APPEARANCE_LIGHT_MQ = '(prefers-color-scheme: light)';
+function _appearanceIsDark(mode) {
+  return mode === 'dark' || (mode === 'system' && !(window.matchMedia && window.matchMedia(_APPEARANCE_LIGHT_MQ).matches));
+}
 function appearanceGet() {
   try { const v = localStorage.getItem('phos_appearance'); return (v === 'light' || v === 'system') ? v : 'dark'; }
   catch (e) { return 'dark'; }
 }
 function applyAppearance(mode) {
   const m = mode || appearanceGet();
-  const dark = m === 'dark' || (m === 'system' && !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches));
+  let dark = _appearanceIsDark(m);
+  // Fixed-tone built-in themes (e.g. Paper) and custom themes own their light/dark
+  // polarity on boot/settings-open so reloading never clashes with data-theme.
+  if (!mode && typeof themeTone === 'function') {
+    const tone = themeTone();
+    if (tone === 'light') dark = false;
+    else if (tone === 'dark') dark = true;
+  }
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   // The server stamps this on <html> for the NEXT load so a light palette is
   // painted first, not switched to after the modules run (cookie, one year).
   try { document.cookie = 'phos_theme=' + (dark ? 'dark' : 'light') + ';path=/;max-age=31536000;samesite=lax'; } catch (e) {}
   document.querySelectorAll('#appearanceGroup .pill-btn').forEach(b =>
     b.classList.toggle('active', b.dataset.appearance === m));
+  if (typeof applyTheme === 'function') applyTheme(null, { syncAppearance: false });
 }
 function setAppearance(mode) {
   try { localStorage.setItem('phos_appearance', mode); } catch (e) {}
+  if (typeof themeCoordinateAppearance === 'function') {
+    themeCoordinateAppearance(mode, _appearanceIsDark(mode));
+  }
   applyAppearance(mode);
 }
 try {
   if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-      if (appearanceGet() === 'system') applyAppearance('system');
+    const mq = window.matchMedia(_APPEARANCE_LIGHT_MQ);
+    mq.addEventListener('change', () => {
+      if (appearanceGet() === 'system') {
+        if (typeof themeCoordinateAppearance === 'function') {
+          themeCoordinateAppearance('system', !mq.matches);
+        }
+        applyAppearance('system');
+      }
     });
   }
 } catch (e) {}
@@ -2316,6 +2341,7 @@ function openProModal(opener = null, where = null, plan = null, door = null, fea
   const openerPlan = opener && opener.dataset ? opener.dataset.proPlan : '';
   proFoundingRing(plan === 'founding' || plan === 'founding_cny' || openerPlan === 'founding');
   proBillingSelect(plan === 'monthly' || openerPlan === 'monthly' ? 'monthly' : 'yearly');
+  if (typeof proPricesApply === 'function') proPricesApply();
   proCheckoutHrefs();
   proCnyApply();
   proWindowLoad();
@@ -2510,6 +2536,7 @@ async function proStatusRefresh() {
   const mark = document.getElementById('proMark');
   const active = !!(st && st.active);
   document.documentElement.dataset.pro = active ? (st.plan || 'pro') : '';
+  if (typeof proHintSyncNow === 'function') proHintSyncNow();
   // The header "Pro" door is for Free in Pinokio only: a Pro member sees the PRO mark by the logo
   // instead, and the Mac app has its own Pro chip in the top bar.
   const btn = document.getElementById('proBtn');
@@ -3046,7 +3073,7 @@ const PRO_FEATURES = [
   { id: 'h3-references', name: T('settings.references_on_hailuo_h3', 'References on Hailuo H3'),
     line: T('settings.references_line', 'Build a new Hailuo H3 shot around up to 3 pictures of people, things or places: they keep their look in the scene your prompt describes. 5-second clips; a one-time download of about 43 GB. Macs with 32 GB or more.'),
     short: T('settings.references_short', 'the people, things and places in your pictures keep their look in the shot your prompt describes.'),
-    where: T('settings.references_where', 'Hailuo H3, Text, under Face to keep') },
+    where: ['Hailuo H3', T('engines.text', 'Text'), T('pictures.slot_who', "Who's in it"), T('engines.references', 'References')].join(' › ') },
   { id: 'vertical-ai-fill', name: T('settings.make_it_vertical_ai_fill', 'Make it vertical (AI fill)'),
     line: T('settings.ai_paints_real_picture_above', 'AI paints real picture above and below, as if the clip was shot tall. For Macs with 48 GB or more.'),
     short: T('settings.ai_paints_real_picture_above_2', 'AI paints real picture above and below. For Macs with 48 GB or more.'),
@@ -3208,6 +3235,7 @@ function proFeatureListHtml() {
   const extra = ((proWindowDoc && proWindowDoc.perks) || []).filter(p => p && p.id && !known.has(p.id)).map(p => {
     const cond = [p.mac_app_only ? T('settings.pro_perk_mac_app_only', 'Mac app only.') : '',
                   p.min_ram_gb ? T('settings.pro_perk_min_ram', 'Macs with {gb} GB or more.', {gb: p.min_ram_gb}) : '',
+                  p.small_mac_below_gb ? T('settings.pro_perk_under_gb', 'On Macs under {gb} GB: 5 s picture to video in landscape.', {gb: p.small_mac_below_gb}) : '',
                   p.applies_when || ''].filter(Boolean).join(' ');
     return { id: p.id, name: p.name, line: (p.now || p.name) + (cond ? ' ' + cond : ''), where: p.where };
   });
@@ -3415,12 +3443,98 @@ async function proLicenceActivate(ev) {
 }
 const proLicenceRefresh = () => proLicencePost('/pro/refresh');
 const proLicenceDeactivate = () => proLicencePost('/pro/deactivate');
+// ---- Single price source (14 Dec 2026): server BOOT.pro_prices + GET /pro/window.prices ---------------
+// Fallback switches at 29 Dec 2026 00:00 UTC (the site and the licence server use the same clock) so an offline/cached page never shows
+// pre-change prices after 28 Dec 23:59 UTC.
+const PRO_PRICE_SWITCH_MS = Date.parse('2026-12-29T00:00:00Z');
+function proFallbackPrices(nowMs = Date.now()) {
+  if (nowMs >= PRO_PRICE_SWITCH_MS) {
+    return {
+      phase: 'after', currency: 'USD',
+      monthly: 19, yearly: 149, yearly_per_month: 12, yearly_save: 79,
+      three_year: 299, three_year_years: 3, three_year_per_month: 8, three_year_kind: 'founding',
+      founding_cny: null, year_cny_wechat: null, cny_confirmed: false, source: 'fallback',
+    };
+  }
+  return {
+    phase: 'before', currency: 'USD',
+    monthly: 15, yearly: 120, yearly_per_month: 10, yearly_save: 60,
+    three_year: 199, three_year_years: 3, three_year_per_month: 6, three_year_kind: 'founding',
+    founding_cny: 1330, year_cny_wechat: 668, cny_confirmed: true, source: 'fallback',
+  };
+}
+function proValidPrices(p) {
+  return !!(p && typeof p === 'object'
+    && Number(p.monthly) > 0 && Number(p.yearly) > 0 && Number(p.three_year) > 0);
+}
+function proCurrentPrices(override) {
+  if (proValidPrices(override)) return override;
+  if (typeof proWindowDoc !== 'undefined' && proWindowDoc && proValidPrices(proWindowDoc.prices)) return proWindowDoc.prices;
+  if (typeof BOOT !== 'undefined' && BOOT && proValidPrices(BOOT.pro_prices)) return BOOT.pro_prices;
+  return proFallbackPrices();
+}
+function proUsd(n) { return '$' + Math.round(Number(n)); }
+function proCnyFmt(n) { return '¥' + Math.round(Number(n)).toLocaleString('en-US'); }
+function proPricesApply(override) {
+  const p = proCurrentPrices(override);
+  const monthly = proUsd(p.monthly);
+  const yearly = proUsd(p.yearly);
+  const yearlyPerMo = proUsd(p.yearly_per_month != null ? p.yearly_per_month : Math.round(p.yearly / 12));
+  const yearlySave = proUsd(p.yearly_save != null ? p.yearly_save : Math.max(0, p.monthly * 12 - p.yearly));
+  const threeYear = proUsd(p.three_year);
+  const threeYears = Number(p.three_year_years) || 3;
+  const threeYearPerMo = proUsd(p.three_year_per_month != null ? p.three_year_per_month : Math.round(p.three_year / (12 * threeYears)));
+  const hasCny = !!(p.cny_confirmed && Number(p.founding_cny) > 0 && Number(p.year_cny_wechat) > 0);
+  const cnyThreeYear = hasCny ? proCnyFmt(p.founding_cny) : '';
+  const cnyYear = hasCny ? proCnyFmt(p.year_cny_wechat) : '';
+
+  const setPrice = (key, val) => {
+    document.querySelectorAll(`#proModal [data-pro-price="${key}"]`).forEach(el => { el.textContent = val; });
+  };
+  setPrice('monthly', monthly);
+  setPrice('yearly', yearly);
+  setPrice('three_year', threeYear);
+  setPrice('founding_cny', cnyThreeYear);
+  setPrice('year_cny_wechat', cnyYear);
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  setText('proSegYearly', T('proModal.seg_yearly', 'Yearly · {price}/yr', { price: yearly }));
+  setText('proSegMonthly', T('proModal.seg_monthly', 'Monthly · {price}/mo', { price: monthly }));
+  setText('proPlanYearlyLine', T('proModal.v2_yearly_line',
+    'About {per_month} a month, {save} less than paying monthly. Renews yearly, cancel anytime.',
+    { per_month: yearlyPerMo, save: yearlySave }));
+  setText('proCtaYearly', T('proModal.v2_cta_yearly', 'Get Pro yearly · {price}', { price: yearly }));
+  setText('proCtaMonthly', T('proModal.v2_cta_monthly', 'Get Pro monthly · {price}', { price: monthly }));
+
+  const titleEl = document.getElementById('proPlanFoundingTitle');
+  if (titleEl) {
+    const planName = T('proModal.founding_name', 'Founding');
+    const planSub = T('proModal.three_years_of_pro', '3 years of Pro');
+    titleEl.innerHTML = `${escapeHtml(planName)} <span>${escapeHtml(planSub)}</span>`;
+  }
+  setText('proPlanFoundingLineUsd', T('proModal.v2_founding_line',
+    'About {per_month} a month. No renewal, nothing to cancel.',
+    { per_month: threeYearPerMo }));
+  setText('proCtaFounding', T('proModal.become_a_founder_price', 'Become a Founder · {price}', { price: threeYear }));
+  if (hasCny) {
+    setText('proCtaFoundingCny', T('proModal.become_a_founder_price', 'Become a Founder · {price}', { price: cnyThreeYear }));
+  }
+  setText('proSafeNoSurprises', T('proModal.cancel_monthly_or_yearly', 'Cancel monthly or yearly anytime. Founding is one payment and never renews.'));
+  return p;
+}
 // ---- The Pro window's selling half (28 Nov 2026), filled from GET /pro/window -----------------------------
 // Every number comes from a file the server read (pro_speed.py: phosphene.video/data/pro-speed.json for the
 // times, /stats.json for renders, the star card's count); the page only formats it. A number that cannot be
 // read stays hidden; nothing falls back to a typed figure.
-const proCny = () => ((typeof BOOT !== 'undefined' && BOOT.i18n && BOOT.i18n.lang) || '') === 'zh-Hans'
-  && !!(proWindowDoc && (proWindowDoc.plans || []).includes('founding_cny'));
+const proCny = () => {
+  if (((typeof BOOT !== 'undefined' && BOOT.i18n && BOOT.i18n.lang) || '') !== 'zh-Hans') return false;
+  if (!(proWindowDoc && (proWindowDoc.plans || []).includes('founding_cny'))) return false;
+  const p = proCurrentPrices();
+  return !!(p && p.cny_confirmed && Number(p.founding_cny) > 0 && Number(p.year_cny_wechat) > 0);
+};
 function proFmtNum(n) { return Math.floor(Number(n)).toLocaleString('en-US'); }
 function proFmtTime(sec) {
   const s = Math.round(Number(sec) || 0);
@@ -3580,6 +3694,7 @@ async function proWindowLoad() {
     proWindowDoc = r.ok ? await r.json() : null;
   } catch (_) { proWindowDoc = null; }
   const d = proWindowDoc || {};
+  proPricesApply(d.prices);
   proProofRender(d.proof);
   if (d.ltx_applies_when) globalThis.proLtxAppliesWhen = d.ltx_applies_when;
   proValueRender(d);
@@ -3882,7 +3997,7 @@ Object.assign(globalThis, {
   refreshOutputsFolder, setOutputsFolder, pickOutputsFolder, resetOutputsFolder, outputsFolderSentence, proSpeedChanged, proDraftRender,
   crisperRender, crisperChanged, crisperPrepare, mingSpeedRender, mingSpeedChanged,
   downloadFirstVideo,
-  openProModal, closeProModal, proCheckoutUrl, proStatusRefresh, proAddonText, proAddonGetReady, proIsOn,
+  openProModal, closeProModal, proCheckoutUrl, proCurrentPrices, proPricesApply, proStatusRefresh, proAddonText, proAddonGetReady, proIsOn,
   openYourPro, closeYourPro, proMarksApply, proSpotText, proNoteHtml,
   proLicenceActivate, proLicenceRefresh, proLicenceDeactivate, proExpand, proShowPerk, proShowNew, proBackToPlans, proGoLicence, proBillingSelect,
   pushSubscription, pushToggle, pushTest,

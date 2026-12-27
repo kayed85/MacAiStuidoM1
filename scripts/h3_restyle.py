@@ -123,6 +123,19 @@ def prepare_adapter(path: Path, log=print) -> tuple[Path, bool]:
     return out, True
 
 
+def pin_mlx_cache(mx):
+    """Small Macs: MLX buffer cache 0, held there (image_cache_policy.py in the Studio root)."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "image_cache_policy", Path(__file__).resolve().parents[1] / "image_cache_policy.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.install(mx)
+    except Exception:  # noqa: BLE001 - the policy never blocks a render
+        pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Restyle one picture on the H3 engine (content kept, style from the prompt).")
     ap.add_argument("prompt", help="the result, in words; name the style plainly ('a clay figurine ...')")
@@ -140,7 +153,15 @@ def main() -> int:
     ap.add_argument("--mp", type=float, default=1.0, help="output megapixels, at the content's shape")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--metrics", default=None)
+    # Low memory (w1-h3-remake, 13 Dec 2026): read the text encoder one layer at a time and the
+    # DiT one block at a time (the engine's own streamed paths, as Remake uses them), keeping the
+    # first --dit-resident-gb of blocks loaded. Same weights and the same arithmetic, so the same
+    # picture; off = the resident recipe exactly as measured on 15 Nov.
+    ap.add_argument("--low-memory", choices=("off", "on"), default="off")
+    ap.add_argument("--dit-resident-gb", type=float, default=0.0,
+                    help="low memory only: GiB of DiT blocks kept loaded between forwards")
     args = ap.parse_args()
+    low = args.low_memory == "on"
 
     engine_root = Path(args.engine_root).resolve()
     if not (engine_root / "minimax_h3_mlx").is_dir():
@@ -149,6 +170,7 @@ def main() -> int:
     sys.path.insert(0, str(engine_root))
 
     import mlx.core as mx
+    pin_mlx_cache(mx)   # before any weights load
     import numpy as np
     from PIL import Image
     from minimax_h3_mlx.adaln import ModulationCache, drop_adaln_weights
@@ -160,7 +182,8 @@ def main() -> int:
     forwards = max(1, int(args.steps) - 1)
     metrics: dict = {"engine": "h3-restyle", "lora": str(args.lora), "lora_scale": float(args.lora_scale),
                      "steps": int(args.steps), "forwards": forwards, "shift": float(args.shift),
-                     "seed": int(args.seed), "mp": float(args.mp), "content": str(args.content)}
+                     "seed": int(args.seed), "mp": float(args.mp), "content": str(args.content),
+                     "low_memory": args.low_memory}
 
     content = load_image(args.content)
     width, height = canvas_for(content.width, content.height, args.mp)
@@ -173,11 +196,14 @@ def main() -> int:
     # 1. Text: prompt only (no vision tokens), one encoder, released before the DiT.
     from minimax_h3_mlx.text_encoder import MiniMaxH3TextEncoder
     t0 = time.perf_counter()
+    te_kw = {"stream": True} if low else {}
     encoder = MiniMaxH3TextEncoder(Path(args.text_dir), dtype=mx.bfloat16, load_vision=False, verbose=False,
-                                   config_path=Path(args.text_config))
+                                   config_path=Path(args.text_config), **te_kw)
     embeds, tags = encoder.encode(args.prompt)
     mx.eval(embeds)
     tags = np.asarray(tags)
+    import hashlib as _hl
+    metrics["text_embed_sha256"] = _hl.sha256(np.array(embeds.astype(mx.float32)).tobytes()).hexdigest()[:16]
     del encoder
     _release()
     metrics["text_s"] = time.perf_counter() - t0
@@ -201,12 +227,21 @@ def main() -> int:
     from minimax_h3_mlx.load import load_dit
     from minimax_h3_mlx.lora import apply_loras
     t0 = time.perf_counter()
-    dit = load_dit(Path(args.dit), verbose=False)
+    stream = None
+    if low:
+        from minimax_h3_mlx.dit_stream import StreamPolicy
+        gb = max(0.0, float(args.dit_resident_gb))
+        stream = StreamPolicy.parse(f"gb:{gb:g}" if gb > 0 else "none", prefetch=1, workers=4, nocache=True)
+    dit = load_dit(Path(args.dit), verbose=False, stream=stream)
     metrics["dit_load_s"] = time.perf_counter() - t0
     t0 = time.perf_counter()
     reports = apply_loras(dit, [(lora_path, float(args.lora_scale))], mode="runtime", verbose=False,
                           permute_qkv=bool(permute), swap_fc1=False)
     summary = reports[0].summary() if reports else {}
+    if getattr(dit, "streamer", None) is not None:
+        # Factors that are the file's bytes stream with their block; re-ordered ones stay loaded.
+        metrics["lora_stream"] = dit.streamer.stream_adapters(transformed=bool(permute))
+        metrics["dit_stream"] = dit.streamer.summary()
     metrics["lora_apply_s"] = time.perf_counter() - t0
     metrics["lora_report"] = summary
     applied = int(summary.get("applied", 0) or 0) if isinstance(summary, dict) else 0

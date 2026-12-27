@@ -125,6 +125,14 @@ def get_status(h, parsed) -> None:
     payload["hidden_count"] = hidden_count
     # Install source ({is, iv} or {}): Get Pro / pricing links carry it once resolved.
     payload["install"] = P.install_source_tags()
+    # Current Pro edition state on every status sync so activating Pro drops any Free hint immediately.
+    _pro_active = bool(P.pro_status().get("active"))
+    payload["pro_active"] = _pro_active
+    payload["edition"] = "pro" if _pro_active else P._analytics_edition()
+    if _pro_active:
+        for _j in payload.get("history") or ():
+            if isinstance(_j, dict):
+                _j.pop("pro_hint", None)
     # The one-time "star us on GitHub" card (owner, 2 Nov 2026): true only
     # between the third finished render and the page putting the card up.
     payload["star_prompt_due"] = P.star_prompt_due()
@@ -291,6 +299,8 @@ def get_status(h, parsed) -> None:
     payload["hq_surface_missing"] = P.hq_surface_missing()
     payload["q8_path"] = str(P.pack_path("q8"))
     payload["base_available"] = not _base_missing
+    payload["first_picture"] = P.first_ready_picture()
+    payload["eight_gb"] = bool(P.ram_limits.eight_gb_enabled())
     # Nothing of the video model on this Mac at all (a new install that chose
     # something else, or a removal) is a choice, not a half-finished install:
     # the header pill stays calm for it and keeps its warning for a partial one.
@@ -364,6 +374,7 @@ def get_status(h, parsed) -> None:
         "tagline": P.SYSTEM_CAPS["tagline"],
         "blurb": P.SYSTEM_CAPS["blurb"],
         "allows_q8": P.SYSTEM_CAPS["allows_q8"],
+        "allows_high": P.ltx_high_allowed(),
         "allows_keyframe": P.SYSTEM_CAPS["allows_keyframe"],
         "allows_extend": P.SYSTEM_CAPS["allows_extend"],
         "t2v_max_dim": P.SYSTEM_CAPS["t2v_max_dim"],
@@ -393,6 +404,7 @@ def get_status(h, parsed) -> None:
     # Pinokio sidebar unlocks the engine pill without a panel restart,
     # exactly like the Q8 download already does.
     payload["h3"] = P.h3_status()
+    payload["ace_music"] = P.ace_status()
     payload["music"] = P.music_status()
     payload["music_install"] = P.music_install_status()
     payload["speech"] = P.speech_status()
@@ -546,11 +558,41 @@ def post_queue_retry(h, path, qs, ctype) -> None:
         # smaller (a cell the Studio itself found to fit, job["h3_smaller"]);
         # `h3_mem_override` = Try anyway (h3_try_anyway).
         allowed = {"quality", "frames", "pro_speedup_choice", "pro_fast_draft",
-                   "h3_tier", "h3_mem_override"}
+                   "h3_tier", "h3_mem_override", "engine", "engine_override", "refusal_choice"}
         unknown = set(overrides) - allowed
         if unknown:
             h._json({"error": f"overrides may only set {sorted(allowed)}, "
                                f"got {sorted(unknown)}"}, 400); return
+        if "refusal_choice" in overrides and str(overrides["refusal_choice"] or "") not in (
+                "h3_memory_low_ltx", "h3_memory_low_draft3s", "image_ram_switch"):
+            h._json({"error": "unknown refusal_choice"}, 400); return
+        if "engine_override" in overrides:
+            if str(src_params.get("mode") or "") != "image":
+                h._json({"error": "engine_override may only be set on image jobs"}, 400); return
+            if str(overrides["engine_override"] or "") not in (
+                    "auto", "z_image_turbo_inline", "flux3_distilled_q4"):
+                h._json({"error": f"unknown image engine_override {overrides['engine_override']!r}"}, 400); return
+        if "engine" in overrides:
+            if overrides["engine"] != "ltx" or (src_params.get("engine") or "") != "h3":
+                h._json({"error": "engine override may only switch a Hailuo H3 job to ltx"}, 400); return
+            if str(src_params.get("mode") or "t2v") not in ("t2v", "i2v"):
+                h._json({"error": "only text-to-video and image-to-video can switch to LTX-2.5"}, 400); return
+            for k in ("h3_tier", "h3_quality", "h3_length", "h3_orientation",
+                      "h3_chain_windows", "h3_window_frames", "h3_chain_prompts",
+                      "h3_chain_prompts_complete", "h3_steps", "h3_mem_override",
+                      "h3_turbo", "h3_tristep", "h3_v13", "h3_clean_sound", "h3_upscale"):
+                new_params.pop(k, None)
+            ram = float(P.SYSTEM_RAM_GB or 0)
+            ltx_q = "quick" if (0 < ram <= 24.5) else "balanced"
+            ltx_frames = 73 if (0 < ram <= 18.5) else 121
+            q_spec = P.LTX_QUALITIES.get(ltx_q) or {"native_width": 640, "native_height": 384}
+            w, ht = int(q_spec["native_width"]), int(q_spec["native_height"])
+            if str(src_params.get("h3_orientation") or "") == "portrait":
+                w, ht = ht, w
+            cap = P.ltx_job_canvas_cap(str(src_params.get("mode") or "t2v"), ltx_q, w, ht, ltx_frames)
+            w, ht = P.ltx_fit_canvas(w, ht, cap)
+            overrides = {**overrides, "quality": ltx_q, "frames": ltx_frames}
+            new_params["width"], new_params["height"] = w, ht
         if "quality" in overrides and overrides["quality"] not in (
                 "quick", "balanced", "standard", "high"):
             h._json({"error": f"unknown quality {overrides['quality']!r}"}, 400); return
@@ -569,10 +611,14 @@ def post_queue_retry(h, path, qs, ctype) -> None:
             cell = P.H3_TIERS.get(str(overrides["h3_tier"] or ""))
             if cell is None or (src_params.get("engine") or "") != "h3":
                 h._json({"error": f"unknown Hailuo H3 size {overrides['h3_tier']!r}"}, 400); return
-            # The cell decides the whole shape: drop the stored geometry so the
-            # render resolves width, height, length and steps from it.
-            for k in ("width", "height", "frames", "steps", "h3_chain_windows", "h3_window_frames"):
+            # Missing dimensions default to landscape in the worker. Rotate the
+            # new canvas just as the probe did, then let the tier supply timing.
+            for k in ("frames", "steps", "h3_chain_windows", "h3_window_frames"):
                 new_params.pop(k, None)
+            new_params["width"], new_params["height"] = P.h3_cell_canvas(
+                cell, src_params.get("h3_orientation"))
+            new_params["h3_chain_prompts"] = P.h3_normalize_chain_prompts(
+                src_params.get("h3_chain_prompts"), cell["chain_windows"])
             overrides = {**overrides, "h3_quality": cell["quality"], "h3_length": cell["length"]}
         new_params.update(overrides)
     # Defense-in-depth: re-queuing a historical job with character_id
@@ -661,6 +707,9 @@ def post_queue_retry(h, path, qs, ctype) -> None:
     refusal = P.job_input_refusal(new_job["params"])
     if refusal:
         _refusal_reply(h, new_job["params"], refusal); return
+    refs = P.h3_refs_refusal(new_job["params"])
+    if refs:
+        h._json(refs, 400); return
     # Fleet 2 Nov 2026: Retry on a failed training run re-queued the same run
     # the trainer had just refused for want of its weights. Say it here.
     if str(new_job["params"].get("mode") or "") == "train":
@@ -688,6 +737,11 @@ def post_queue_batch(h, path, qs, ctype) -> None:
     if _rb is None:
         return
     body, form = _rb
+    if P.model_licences.is_ace_music(form):
+        refusal = P.licence_refusal_for("ace_music")
+        if refusal:
+            h._json(refusal, 451)
+            return
     err = P._validate_character_quality(form)
     if err:
         h._json({"error": err}, 400); return
@@ -712,6 +766,8 @@ def post_queue_batch(h, path, qs, ctype) -> None:
     ids = []
     try:
         built = [P.make_job(form, override_prompt=pr) for pr in chunks]
+    except P.ReferencesRequestError as exc:
+        h._json({"ok": False, **exc.refusal}, 400); return
     except (P.CharacterRequestError, ValueError) as exc:
         h._json({"error": str(exc)}, 400); return
     # 4.19.2: the same up-front refusals /queue/add makes. A batch skipped
@@ -725,7 +781,7 @@ def post_queue_batch(h, path, qs, ctype) -> None:
         _base = P.base_models_refusal(job.get("params") or {})
         if _base:
             h._json(_base, 402 if _base.get("pro_required") else 503 if _base.get("pro_setup") else 400); return
-    for job in built[:1]:            # the form is shared; one licence screen
+    for job in built:                # Check every final job before appending any.
         _lic = P.job_licence_refusal(job.get("params") or {})
         if _lic:
             h._json(_lic, 451); return
@@ -782,7 +838,7 @@ def post_queue_reorder(h, path, qs, ctype) -> None:
     if not job_id:
         h._json({"ok": False, "error": "no job id given"}, 400); return
     out = P.queue_move_job(job_id, direction)
-    h._json(out, 200 if out.get("ok") else 400)
+    h._json(out, 200 if out.get("ok") else out.get("status", 400))
 
 
 @post("/queue/update")
@@ -791,6 +847,11 @@ def post_queue_update(h, path, qs, ctype) -> None:
     if _rb is None:
         return
     body, form = _rb
+    if P.model_licences.is_ace_music(form):
+        refusal = P.licence_refusal_for("ace_music")
+        if refusal:
+            h._json(refusal, 451)
+            return
     job_id = (form.get("id", [""])[0] or qs.get("id", [""])[0] or "").strip()
     if not job_id:
         h._json({"ok": False, "error": "no job id given"}, 400); return
@@ -799,7 +860,7 @@ def post_queue_update(h, path, qs, ctype) -> None:
     except Exception as exc:                                   # noqa: BLE001
         h._json({"ok": False, "error": f"could not update job: {exc}"}, 500)
         return
-    h._json(out, 200 if out.get("ok") else 400)
+    h._json(out, 200 if out.get("ok") else out.get("status", 400))
 
 
 @post("/queue/clear")
@@ -816,13 +877,27 @@ def post_queue_pause(h, path, qs, ctype) -> None:
     with P.QUEUE_COND:
         P.STATE["paused"] = True
         P.QUEUE_COND.notify_all()
+        cur = P.STATE.get("current")
+        q = list(P.STATE.get("queue") or [])
+        rb = P.restart_busy_status(cur, q, True)
     P.persist_queue()
-    h._json({"paused": True}); return
+    h._json({
+        "paused": True,
+        "running": bool(cur),
+        "current": bool(cur),
+        "restart_busy": bool(rb["busy"]),
+        "restart_busy_reason": rb["reason"],
+    }); return
 
 
 @post("/queue/resume")
 def post_queue_resume(h, path, qs, ctype) -> None:
     with P.QUEUE_COND:
+        for job in P.STATE["queue"]:
+            refusal = P.ace_queue_refusal(job.get("params") or {})
+            if refusal:
+                h._json(refusal, 451)
+                return
         P.STATE["paused"] = False
         # SYS-32: clear the breaker's reason on any resume, manual or not —
         # otherwise a stale "last 3 renders failed" notice would keep
@@ -1070,6 +1145,11 @@ def post_run(h, path, qs, ctype) -> None:
     if _rb is None:
         return
     body, form = _rb
+    if P.model_licences.is_ace_music(form):
+        refusal = P.licence_refusal_for("ace_music")
+        if refusal:
+            h._json(refusal, 451)
+            return
     err = P._validate_character_quality(form)
     if err:
         h._json({"error": err}, 400); return
@@ -1083,6 +1163,8 @@ def post_run(h, path, qs, ctype) -> None:
     # it must be polite here too.
     try:
         job = P.make_job(form)
+    except P.ReferencesRequestError as exc:
+        h._json({"ok": False, **exc.refusal}, 400); return
     except (P.CharacterRequestError, ValueError) as exc:
         h._json({"error": str(exc)}, 400); return
     # 4.17.5: a job that can only fail for want of its input (Upscale or
@@ -1256,6 +1338,50 @@ def post_stop(h, path, qs, ctype) -> None:
         h._json({"ok": False, "stale": True,
                  "error": "That render already finished — nothing was stopped."}, 409); return
     h._json({"ok": True})
+
+
+@post("/ltx/picker-sizes")
+def post_ltx_picker_sizes(h, path, qs, ctype) -> None:
+    body = h._read_form_body()
+    if body is None:
+        return
+    if not P._ltx_small_canvas_mac():
+        h._json({})
+        return
+    # Only shot controls enter this read-only preview. In particular, file inputs
+    # never enter make_job's attachment-copy path. Resolve voice inheritance and
+    # prompt-speaker mappings exactly as submission does, once for all lengths.
+    form = body[1]
+    fields = ("prompt", "prompt_plain", "dialogue_lang", "character_id", "character_ids",
+              "voice_character_id", "voice_id", "voice_method", "speaker_voices", "no_voice",
+              "hdr", "crisper_detail", "pro_speedup_choice", "pro_fast_draft", "schedule_preset",
+              "temporal_mode", "accel", "i2v_reference_mode", "upscale", "upscale_method")
+    shot = {k: form[k][0] for k in fields if form.get(k)}
+    mode = form.get("mode", ["t2v"])[0]
+    quality = form.get("quality", ["balanced"])[0]
+    try:
+        frames = max(1, min(10000, int(form.get("frames", ["121"])[0])))
+    except ValueError:
+        frames = 121
+    try:
+        explicit = (int(form["width"][0]), int(form["height"][0]))
+        if not all(0 < dim < P.pro_speedup.NATIVE_1080_WIDTH for dim in explicit):
+            explicit = None
+    except (KeyError, ValueError):
+        explicit = None
+    recipe = {"mode": ""}  # Unresolved recipes retain the tier cap.
+    if mode in P.LTX_PICKER_MODES:
+        try:
+            # Use one neutral length so auto-Boost on a long selected row never
+            # changes the short alternate rows. Temporal choices remain explicit.
+            recipe = P.make_job({**shot, "engine": "ltx", "mode": mode,
+                                 "quality": quality if quality in P._LIFT_QUALITIES else "standard",
+                                 "seed": "0"}, _canvas_preview=True)["params"]
+            if form.get("styles", ["0"])[0] == "1":
+                recipe["loras"] = True
+        except (ValueError, P.CharacterRequestError):
+            pass
+    h._json(P.ltx_picker_canvases(recipe, custom_frames=frames, explicit=explicit))
 
 
 @get("/a2v/estimate")
@@ -1664,6 +1790,9 @@ def post_queue_newtake(h, path, qs, ctype) -> None:
     # failing as "The reference image is no longer on disk". Refuse missing
     # references up front and snapshot any still-present external file into UPLOADS.
     _nt_p = new_job.get("params") or {}
+    refs = P.h3_refs_refusal(_nt_p)
+    if refs:
+        h._json(refs, 400); return
     _nt_mode = str(_nt_p.get("mode") or "t2v").strip().lower()
     if _nt_mode == "image":
         _nt_refusal = P.image_job_input_refusal(_nt_p)
@@ -1725,7 +1854,7 @@ def post_queue_restore(h, path, qs, ctype) -> None:
     if token:
         out = P.queue_restore_cleared(str(token))
         if not out.get("ok"):
-            h._json({"ok": False, "error": out.get("error")}, out.get("status") or 410); return
+            h._json(out, out.get("status") or 410); return
         P.persist_queue()
         h._json(out); return
     jobs = payload.get("jobs") if isinstance(payload, dict) else None
@@ -1733,16 +1862,43 @@ def post_queue_restore(h, path, qs, ctype) -> None:
         h._json({"error": "jobs: [...] required"}, 400); return
     if len(jobs) > 200:
         h._json({"error": "too many jobs to restore at once"}, 400); return
+    # A licence prompt retries the entire request. Check all jobs first so
+    # an earlier entry cannot be queued twice when the user accepts.
+    for entry in jobs:
+        params = entry.get("params") if isinstance(entry, dict) else None
+        if isinstance(params, dict) and P.model_licences.is_ace_music(params):
+            params["music_engine"] = "ace_music"
+            refusal = P.ace_queue_refusal(params)
+            if refusal:
+                h._json(refusal, 451)
+                return
     restored = []
-    refused_1080 = []
+    refused = []
     with P.QUEUE_COND:
-        for entry in jobs:
+        for index, entry in enumerate(jobs):
             params = entry.get("params") if isinstance(entry, dict) else None
             if not isinstance(params, dict) or not params:
+                refused.append({"index": index, "code": "invalid_params", "error": "Missing job settings."})
+                continue
+            # JSON entries bypass make_job. Apply Generate's prompt and settings
+            # checks independently so one bad entry cannot hide the rest.
+            try:
+                settings = P.h3_job_settings_refusal(params)
+                if settings:
+                    refused.append({"index": index, "code": settings[0], "error": settings[1]})
+                    continue
+                refs = P.h3_refs_refusal(params)
+            except (TypeError, ValueError, AttributeError, OverflowError):
+                refused.append({"index": index, "code": "invalid_params", "error": "Invalid job settings."})
+                continue
+            if refs:
+                refused.append({"index": index, **refs})
                 continue
             _r1080 = P.ltx_1080_refusal(params)
             if _r1080:
-                refused_1080.append(_r1080)
+                pro_required = _r1080 == P.pro_speedup.native_1080_refusal_for_rule("pro_required")
+                refused.append({"index": index, "error": _r1080, "pro_required": pro_required,
+                                "code": "pro_required" if pro_required else "pro_1080"})
                 continue
             new_job = {
                 "id": P._new_job_id(),
@@ -1755,14 +1911,12 @@ def post_queue_restore(h, path, qs, ctype) -> None:
             restored.append(new_job["id"])
         if restored:
             P.QUEUE_COND.notify_all()
-    if refused_1080 and not restored:
-        _is_pro = refused_1080[0] == P.pro_speedup.native_1080_refusal_for_rule("pro_required")
-        h._json(
-            {"ok": False, "error": refused_1080[0], "code": "pro_required" if _is_pro else "pro_1080", "pro_required": _is_pro},
-            402 if _is_pro else 400,
-        ); return
+    if refused and not restored:
+        first = refused[0]
+        h._json({"ok": False, **first, "refused": refused}, 402 if first.get("pro_required") else 400)
+        return
     P.persist_queue()
-    h._json({"ok": True, "restored": len(restored), "ids": restored})
+    h._json({"ok": True, "restored": len(restored), "ids": restored, "refused": refused})
 
 
 # VA-17: the two ways back for a One Shot that stopped or failed mid-chain.
@@ -1834,6 +1988,9 @@ def post_take_resume(h, path, qs, ctype) -> None:
     # failing as "The reference image is no longer on disk". Refuse missing
     # references up front and snapshot any still-present external file into UPLOADS.
     _nt_p = new_job.get("params") or {}
+    refs = P.h3_refs_refusal(_nt_p)
+    if refs:
+        h._json(refs, 400); return
     _nt_mode = str(_nt_p.get("mode") or "t2v").strip().lower()
     if _nt_mode == "image":
         _nt_refusal = P.image_job_input_refusal(_nt_p)
@@ -1894,9 +2051,11 @@ def post_take_join_partial(h, path, qs, ctype) -> None:
     if not _TAKE_JOIN_LOCK.acquire(blocking=False):
         h._json({"error": "Another “Join what’s done” is still running — "
                           "try again when it finishes."}, 409); return
+    _take_codec = (P.output_codec_settings() if manifest.get("engine") != "h3"
+                   else {"pix_fmt": "yuv420p", "crf": "17", "preset": "medium"})
     try:
-        P._join_take_parts(str(P.FFMPEG), outs, final, job=None,
-                           pgid_key="take_join_pgid")
+        _written_codec = P._join_take_parts(str(P.FFMPEG), outs, final, job=None,
+                                            pgid_key="take_join_pgid", codec=_take_codec)
     except Exception as exc:                                        # noqa: BLE001
         h._json({"error": f"join failed: {exc}"}, 500); return
     finally:
@@ -1916,6 +2075,7 @@ def post_take_join_partial(h, path, qs, ctype) -> None:
         "mode": (manifest.get("p") or {}).get("mode", "t2v"),
         "engine": manifest.get("engine"), "prompt": prompt,
         "label": f"{label or 'one shot'} · {len(outs)} of {manifest.get('total_parts')} parts (stopped early)",
+        "output_codec": dict(_written_codec if isinstance(_written_codec, dict) else _take_codec, encoder="take_join"),
         "take": done_take,
         "params": {**(manifest.get("p") or {}), "take": done_take},
     }

@@ -124,15 +124,49 @@ function h3ResolveTierKey(key) {
   if (!k) return '';
   return ((H3.aliases || {})[k]) || k;
 }
+function h3CellForMode(cell, opts) {
+  const _doc = typeof document !== 'undefined' ? document : null;
+  const mode = String((opts && opts.mode != null ? opts.mode
+    : (typeof currentMode !== 'undefined' && currentMode)
+      || (_doc && (_doc.getElementById('mode') || {}).value)) || 't2v').toLowerCase();
+  if (cell && cell.draft_modes && !cell.draft_modes.includes(mode)) {
+    return { ...cell, available: false, needs_install: false,
+      unavailable_code: 'ram', unavailable_gb: cell.draft_mode_gb, unavailable_reason: cell.draft_mode_reason };
+  }
+  if (cell && cell.pro_required) {
+    const orient = String((opts && opts.orientation != null ? opts.orientation
+      : (_doc && (_doc.getElementById('h3_orientation') || {}).value)) || 'landscape').toLowerCase();
+    let shapeOk = true;
+    if (Array.isArray(cell.pro_required_shapes)) {
+      shapeOk = cell.pro_required_shapes.some(
+        pair => Array.isArray(pair) && String(pair[0] || '').toLowerCase() === mode
+          && String(pair[1] || '').toLowerCase() === orient
+      );
+    } else {
+      const modeOk = !Array.isArray(cell.pro_required_modes) || cell.pro_required_modes.includes(mode);
+      const orientOk = !Array.isArray(cell.pro_required_orientations) || cell.pro_required_orientations.includes(orient);
+      shapeOk = modeOk && orientOk;
+    }
+    if (!shapeOk) {
+      return {
+        ...cell,
+        pro_required: false,
+        unavailable_code: cell.unavailable_code === 'pro_required' ? 'shape' : cell.unavailable_code,
+        unavailable_reason: T('engines.h3_720p_unavailable_mode', 'Hailuo H3 High 720p (1280x704) is not available for this mode or orientation on this Mac.'),
+      };
+    }
+  }
+  return cell;
+}
 function h3TierByKey(key) {
   const k = h3ResolveTierKey(key);
-  return (H3.tiers || []).find(t => t.key === k) || (H3.tiers || [])[0] || null;
+  return h3CellForMode((H3.tiers || []).find(t => t.key === k) || (H3.tiers || [])[0] || null);
 }
 // The cell at (quality, length), or null. This is what both strips read: a chip
 // prints the eta of the cell it WOULD select, which is how the estimate stays
 // live as either axis moves.
 function h3CellFor(quality, length) {
-  return (H3.tiers || []).find(t => t.quality === quality && t.length === length) || null;
+  return h3CellForMode((H3.tiers || []).find(t => t.quality === quality && t.length === length) || null);
 }
 // Fast draft and Ultra-fast draft moved to Free in 5.1; never Pro-locked.
 function h3CellProLocked(cell) {
@@ -305,6 +339,8 @@ function setH3Orientation(v) {
     b.classList.toggle('active', b.dataset.h3Orientation === val));
   try { localStorage.setItem('phos_h3_orientation', val); } catch (e) {}
   _h3SyncOrientationSubs();
+  if (typeof renderH3Axes === 'function') { try { renderH3Axes(); } catch (e) {} }
+  if (typeof renderH3Turbo === 'function') { try { renderH3Turbo(); } catch (e) {} }
   if (typeof updateDerived === 'function') { try { updateDerived(); } catch (e) {} }
   // Orientation is part of the shape the closed Shot setup summary prints.
   if (typeof updateCustomizeSummary === 'function') { try { updateCustomizeSummary(); } catch (e) {} }
@@ -435,6 +471,31 @@ function h3FlexTurboOn(cell) {
   cell = cell || h3CurrentCell();
   return !!(cell && cell.flex_turbo_min != null && (typeof h3FlexServesMode !== 'function' || h3FlexServesMode(null, 'flex_turbo'))
             && h3FlexTurboState().available && h3SpeedPref() === 'flex_turbo');
+}
+function h3FlexTurboFastestPref() {
+  let v = null;
+  try { v = localStorage.getItem('phos_h3_ft_fastest'); } catch (e) {}
+  return v === '1';
+}
+function _h3SetFlexTurboFastestPref(on) {
+  try { localStorage.setItem('phos_h3_ft_fastest', on ? '1' : '0'); } catch (e) {}
+}
+function h3FlexTurboFastestAdmitted(cell, opts) {
+  cell = cell || h3CurrentCell();
+  if (!cell || cell.pro_flex_turbo_fastest_min == null) return false;
+  if (typeof document !== 'undefined' && document.documentElement && !document.documentElement.dataset.pro) return false;
+  if (typeof isMacApp === 'function' && !isMacApp()) return false;
+  if (typeof _h3HasServerStreamedTable !== 'function' || !_h3HasServerStreamedTable('hp4')) return false;
+  return typeof _h3ProStreamedAllowed === 'function' && _h3ProStreamedAllowed('hp4', cell, opts);
+}
+function h3FlexTurboFastestOn(cell, opts) {
+  cell = cell || h3CurrentCell();
+  return !!(h3FlexTurboOn(cell) && h3FlexTurboFastestAdmitted(cell, opts) && h3FlexTurboFastestPref());
+}
+function setH3FlexTurboFastest(on) {
+  _h3SetFlexTurboFastestPref(!!on);
+  _h3ApplySpeed();
+  _h3SpeedRepriced();
 }
 function h3FlexOn(cell) {
   cell = cell || h3CurrentCell();
@@ -684,6 +745,7 @@ function _h3TriStepProOn(cell, opts) {
   } else if (typeof _h3ReferenceExtra === 'function' && _h3ReferenceExtra(cell, true, opts) > 0) {
     return false;
   }
+  if (typeof _h3ProStreamedAllowed === 'function' && !_h3ProStreamedAllowed('hp1', cell, opts)) return false;
   return true;
 }
 function _h3TriStepMin(cell, opts) {
@@ -773,7 +835,14 @@ function _h3CellEtaMinCore(cell, opts) {
   const flexTurboOn = (opts.flexTurbo != null) ? opts.flexTurbo
     : (opts.flex == null && typeof h3FlexTurboOn === 'function' && h3FlexTurboOn(cell));
   if (flexTurboOn && cell.flex_turbo_min != null) {
-    return cell.pro_flex_turbo_min != null ? cell.pro_flex_turbo_min : cell.flex_turbo_min;
+    const fastestOn = (opts.flexTurboFastest != null) ? opts.flexTurboFastest
+      : (typeof h3FlexTurboFastestOn === 'function' && h3FlexTurboFastestOn(cell, opts));
+    if (fastestOn && cell.pro_flex_turbo_fastest_min != null
+        && typeof h3FlexTurboFastestAdmitted === 'function' && h3FlexTurboFastestAdmitted(cell, opts)) {
+      return cell.pro_flex_turbo_fastest_min;
+    }
+    return (cell.pro_flex_turbo_min != null && (typeof _h3ProStreamedAllowed !== 'function' || _h3ProStreamedAllowed('hp3', cell, opts)))
+      ? cell.pro_flex_turbo_min : cell.flex_turbo_min;
   }
   if (h3V13On(cell, { fast: false, steps: opts.steps, flex: false, mode: opts.mode })) return (typeof _h3V13Min === 'function') ? _h3V13Min(cell, opts) : (((typeof _h3IsI2V === 'function' && _h3IsI2V(opts)) && cell.v13_min_i2v != null) ? cell.v13_min_i2v : cell.v13_min);
   const ov = (opts.steps != null) ? String(opts.steps)
@@ -836,7 +905,14 @@ function h3CellEta(cell, opts) {
   const flexTurboOn = (opts.flexTurbo != null) ? opts.flexTurbo
     : (opts.flex == null && typeof h3FlexTurboOn === 'function' && h3FlexTurboOn(cell));
   if (flexTurboOn && cell.flex_turbo_eta) {
-    return cell.pro_flex_turbo_eta || cell.flex_turbo_eta;
+    const fastestOn = (opts.flexTurboFastest != null) ? opts.flexTurboFastest
+      : (typeof h3FlexTurboFastestOn === 'function' && h3FlexTurboFastestOn(cell, opts));
+    if (fastestOn && cell.pro_flex_turbo_fastest_eta
+        && typeof h3FlexTurboFastestAdmitted === 'function' && h3FlexTurboFastestAdmitted(cell, opts)) {
+      return cell.pro_flex_turbo_fastest_eta;
+    }
+    return (cell.pro_flex_turbo_eta && (typeof _h3ProStreamedAllowed !== 'function' || _h3ProStreamedAllowed('hp3', cell, opts)))
+      ? cell.pro_flex_turbo_eta : cell.flex_turbo_eta;
   }
   const ov = (opts.steps != null) ? String(opts.steps)
     : ((document.getElementById('h3_steps') || {}).value || 'auto');
@@ -1282,6 +1358,24 @@ function _h3ApplySpeed() {
     const ftOn = !fastOn && !flexOn && typeof h3FlexTurboOn === 'function' && h3FlexTurboOn(cell);
     const ftIn = document.getElementById('h3_flex_turbo');
     if (ftIn) ftIn.value = ftOn ? '1' : '0';
+    const ftFastestAdmitted = !!(ftOn && typeof h3FlexTurboFastestAdmitted === 'function' && h3FlexTurboFastestAdmitted(cell));
+    const ftFastestOn = !!(ftFastestAdmitted && h3FlexTurboFastestPref());
+    const ftFastestIn = document.getElementById('h3_flex_turbo_fastest');
+    if (ftFastestIn) ftFastestIn.value = ftFastestOn ? '1' : '0';
+    const ftRow = document.getElementById('h3FlexTurboSpeedRow');
+    if (ftRow) {
+      ftRow.hidden = !ftFastestAdmitted;
+      if (ftFastestAdmitted && cell) {
+        const stdSub = document.getElementById('h3FtStdSub');
+        const fastSub = document.getElementById('h3FtFastestSub');
+        const stdEta = (cell.pro_flex_turbo_eta && (typeof _h3ProStreamedAllowed !== 'function' || _h3ProStreamedAllowed('hp3', cell)))
+          ? cell.pro_flex_turbo_eta : cell.flex_turbo_eta;
+        if (stdSub) stdSub.textContent = _h3EtaPlain(stdEta);
+        if (fastSub) fastSub.textContent = _h3EtaPlain(cell.pro_flex_turbo_fastest_eta || h3FmtEtaMin(cell.pro_flex_turbo_fastest_min));
+        ftRow.querySelectorAll('[data-h3-ft-speed]').forEach(b =>
+          b.classList.toggle('active', b.dataset.h3FtSpeed === (ftFastestOn ? 'fastest' : 'standard')));
+      }
+    }
     // H3-13: the lit half used to be the PREFERENCE alone (pref === 'fast' &&
     // tri.available), so Native and the single-pass 10s — cells with no Fast
     // path at all (cell.tristep_min == null) — kept the Fast pill pink while
@@ -1402,6 +1496,7 @@ function setH3TriStep(on) { setH3Speed(on ? 'fast' : 'best'); }
 // What a saved clip was made with, as this switch's value.
 function h3SpeedOfParams(p) {
   p = p || {};
+  if (p.h3_profile === 'hp4' || p.h3_flex_turbo_fastest) return 'flex_turbo';
   return (p.h3_profile === 'hp1' || p.h3_profile === 'hp2' || p.h3_profile === 'hp3' || p.h3_fast_hd === true || p.h3_tristep || p.h3_turbo) ? 'fast' : (p.h3_flex ? 'flex' : (p.h3_flex_turbo ? 'flex_turbo' : 'best'));
 }
 // H3-04: "Fast" / "Best", for any place that shows a submitted or running
@@ -1410,6 +1505,7 @@ function h3SpeedOfParams(p) {
 function h3JobSpeedLabel(p) {
   if (!p || p.engine !== 'h3') return '';
   if (p.h3_refs === true) return T('engines.references', 'References');
+  if (p.h3_profile === 'hp4' || p.h3_flex_turbo_fastest) return T('engines.h3_flex_turbo_fastest', 'H3 Flex Turbo · Fastest');
   if (h3SpeedOfParams(p) === 'fast') return T('engines.fast', 'Fast');
   if (h3SpeedOfParams(p) === 'flex') return 'Pika H3 Flex';
   if (h3SpeedOfParams(p) === 'flex_turbo') return T('engines.h3_flex_turbo', 'H3 Flex Turbo');
@@ -1580,7 +1676,9 @@ function h3EstimateLine() {
   let txt = cell.quality_label + ' · ' + (refsLine ? T('engines.references', 'References')
     : fast ? T('engines.fast', 'Fast')
     : flexLine ? 'Pika H3 Flex'
-    : flexTurboLine ? T('engines.h3_flex_turbo', 'H3 Flex Turbo')
+    : flexTurboLine ? (typeof h3FlexTurboFastestOn === 'function' && h3FlexTurboFastestOn(cell)
+      ? T('engines.h3_flex_turbo_fastest', 'H3 Flex Turbo · Fastest')
+      : T('engines.h3_flex_turbo', 'H3 Flex Turbo'))
     : T('engines.best', 'Best'));
   if (h3FaceFixOn()) {
     txt += T('engines.face_fix', ' + Face Fix');
@@ -2069,6 +2167,11 @@ function imageModelForValue(v) {
   return imageModelRows().find(e => (e.image_engines || []).indexOf(v) !== -1) || null;
 }
 
+function savedImageVersion(engine) {
+  const model = imageModelForValue(engine);
+  return model && _imgVersionsMemory()[model.id];
+}
+
 function _imgVersionsMemory() {
   try { return JSON.parse(localStorage.getItem(IMG_MODEL_LS_KEY) || '{}') || {}; } catch (e) { return {}; }
 }
@@ -2154,6 +2257,11 @@ function renderEngineSwitch() {
     : _currentSurface() === 'oneshot' ? 'oneshot' : currentMode;
   const osSurface = _currentSurface() === 'oneshot';
   const list = ENGINES.filter(engineRenderable);
+  if (surfaceMode === 'music' && window.aceOffered?.() && list.length) {
+    list.push({...list[0], id: 'ace_music', label: T('ace.model', 'ACE Music V1 Flash'), generation: '', probe: 'ace_music',
+      sublabel: T('music.compose', 'Compose'), tagline: T('models.music_line', 'Songs with vocals from your lyrics, or instrumentals.'),
+      install_size: window._ENGINE_PROBES.ace_music.install_size, install_card: ''});
+  }
   // H3 Flex sits right after H3 (preview; see h3FlexPickerEntry).
   // typeof: harnesses that lift renderEngineSwitch alone (test_music_engine) run without it.
   // Flex rows are Video-form variants; One Shot renders plain LTX or H3 parts.
@@ -2170,7 +2278,7 @@ function renderEngineSwitch() {
   }
   const imgSurface = _currentSurface() === 'image';
   const imgModel = imgSurface ? syncImageVersions() : null;
-  const active = _currentSurface() === 'music' ? 'music'
+  const active = _currentSurface() === 'music' ? (window.aceChosen?.() ? 'ace_music' : 'music')
     : imgSurface ? (imgModel ? imgModel.id : ((list[0] || {}).id))
     : osSurface ? ((typeof osCurrentEngine === 'function' && osCurrentEngine()) || 'ltx')
     : (turboEntry && h3FlexTurboPicked() ? H3FLEXTURBO_ID
@@ -2277,6 +2385,10 @@ function renderEngineSwitch() {
   menu.querySelectorAll('.eng-opt').forEach(b => {
     b.onclick = () => {
       closeEngineMenu();
+      if (surfaceMode === 'music' && window.aceOffered?.()) {
+        aceChoose(b.dataset.engine === 'ace_music');
+        return;
+      }
       if (b.dataset.engine === 'h3flex') { h3FlexPickerClick(); return; }
       if (b.dataset.engine === H3FLEXTURBO_ID) { h3FlexTurboPickerClick(); return; }
       // Plain H3 from the picker means H3's own Speed, not Flex.
@@ -2416,6 +2528,7 @@ function _engineTooltip(e, st, modeOk) {
     return name + T('engines.needs', ' — needs ') + (st.ram_floor_gb || st.min_ram_gb || 36)
                 + T('engines.gb_unified_memory', ' GB unified memory');
   }
+  if (e.id === 'ace_music') return name;
   if (!e.builtin && !st.available && st.preparing) {
     return name + T('engines.is_getting_ready_on_this', ' is getting ready on this Mac. It turns on by itself when it is ready.');
   }
@@ -2511,6 +2624,10 @@ const TIER_ENGINES = {
     // (ltx_tiers_payload -> compute_upscale_plan); equals item.canvas
     // whenever nothing is exported, so this is a no-op everywhere else.
     qualitySpec: (item, cell) => {
+      if (cell?.picker_size) {
+        const render = `${cell.width}×${cell.height}`;
+        return `${cell.delivered_differs ? render + ' → ' + cell.delivered_spec : render} · ${cell.frames}f`;
+      }
       const canvas = (item.delivered_canvas && item.delivered_canvas !== item.canvas)
         ? `${item.canvas} → ${item.delivered_canvas}` : item.canvas;
       return `${canvas} · ${cell ? cell.frames : '—'}f`;
@@ -2839,6 +2956,16 @@ function renderH3Axes() {
 function ltxCellFor(quality, length) {
   let cell = ((BOOT.ltx || {}).tiers || [])
     .find(t => t.quality === quality && t.length === length) || null;
+  const sizes = BOOT.ltx?.picker_sizes?.[`${quality}_${length}`];
+  let size;
+  if (sizes && ['t2v', 'i2v', 'i2v_clean_audio'].includes(document.getElementById('mode')?.value)) {
+    const w = document.getElementById('width');
+    const explicit = sizes.explicit;
+    size = explicit && !w.dataset.ltxPickerSize
+        && explicit.requested === w.value + 'x' + document.getElementById('height').value
+      ? explicit : sizes[document.getElementById('aspect')?.value || 'landscape'];
+  }
+  if (cell && size) return { ...cell, ...size, picker_size: true };
   if (quality === '1080p') {
     const st1080 = globalThis.proSpeedStatus;
     const frameSt = (cell && cell.frames && typeof proSpeed1080FrameStatus === 'function')
@@ -2882,6 +3009,7 @@ function ltxCellFor(quality, length) {
     pack: q.pack, pipeline: q.pipeline,
     eta: 'custom', eta_measured: false, available: true, note: '',
     blurb: q.blurb || '',
+    ...(size ? { ...size, picker_size: true } : {}),
   };
 }
 function ltxCurrentQuality() {
@@ -3050,7 +3178,7 @@ function _ltxApplyShape(qKey, lKey) {
   // did not write and never has this one clobbered.
   if (cell.available === false) {
     const note = document.getElementById('engineRowNote');
-    const reason = cell.unavailable_reason || '';
+    const reason = cellUnavailableReason(cell) || cell.unavailable_reason || '';
     if (note && reason && note.dataset.packNote !== '1') {
       note.textContent = reason;
       if (qKey === '1080p' && note.dataset) note.dataset.ltx1080Note = '1';
@@ -3135,8 +3263,32 @@ function _h3FallbackCell(cell) {
 // reason has a code so it shows in the user's language. With an H3 engine that
 // has the low-memory chain switches the same Mac is offered 10 s, and 15 s
 // greys with its own coded reason (ram_15s).
+// ram_required can be a reported-memory line (17 means "an 18 GB Mac"); name a Mac size people buy.
+const _MAC_RAM_SIZES = [8, 16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256, 512];
+function _macSizeAtLeast(gb) {
+  const n = Number(gb);
+  if (!isFinite(n) || n <= 0) return gb;
+  for (const s of _MAC_RAM_SIZES) if (s >= n - 0.01) return s;
+  return Math.ceil(n);
+}
 function cellUnavailableReason(cell) {
   if (!cell) return '';
+  if (cell.ram_required && cell.ram_measured) {
+    return T('engines.ram_measured', 'Needs a {gb} GB Mac, measured', {gb: _macSizeAtLeast(cell.ram_required)});
+  }
+  if (cell.ram_required && !cell.pro_draft) {
+    return T('engines.ram_required', 'Needs a {gb} GB Mac', {gb: _macSizeAtLeast(cell.ram_required)});
+  }
+  if (cell.pro_draft && cell.unavailable_code === 'ram' && cell.unavailable_gb) {
+    if (cell.quality === 'ultra_draft') {
+      return T('engines.h3_ultra_draft_needs_memory',
+        'Ultra-fast draft needs a Mac with {gb} GB of memory or more. Draft works on this Mac.',
+        {gb: cell.unavailable_gb});
+    }
+    return T('engines.h3_fast_draft_needs_memory',
+      'Fast draft needs a Mac with {gb} GB of memory or more. Draft works on this Mac.',
+      {gb: cell.unavailable_gb});
+  }
   if (cell.unavailable_code === 'ram_long') {
     const gb = Math.round(Number(cell.unavailable_gb) || 0) || 16;
     return T('engines.h3_long_needs_more_memory',
@@ -3154,6 +3306,16 @@ function cellUnavailableReason(cell) {
     return T('engines.h3_native_needs_more_memory',
       'On this {gb} GB Mac, Hailuo H3 goes up to High (1024\u00d7576). Native (1344\u00d7768) runs out of memory here, so pick High.',
       {gb});
+  }
+  if (cell.unavailable_code === 'ltx_high_too_big' && cell.unavailable_gb) {
+    return T('engines.ltx_high_too_big',
+      'This size and length of High needs a Mac with {gb} GB or more. Pick a shorter clip or the 1024\u00d7576 High here.',
+      {gb: Math.round(Number(cell.unavailable_gb))});
+  }
+  if (cell.unavailable_code === 'ltx_high_too_big_shorter' && cell.unavailable_gb) {
+    return T('engines.ltx_high_too_big_shorter',
+      'This size and length of High needs a Mac with {gb} GB or more. Pick a shorter clip here.',
+      {gb: Math.round(Number(cell.unavailable_gb))});
   }
   return cell.unavailable_reason || '';
 }
@@ -3362,7 +3524,13 @@ function renderH3WindowPrompts() {
   list.innerHTML = parts.join('');
   list.hidden = !toggle.checked;
   list.querySelectorAll('.h3-win-ta').forEach(t => {
-    t.addEventListener('input', _h3SerializeWindowPrompts);
+    t.addEventListener('input', () => {
+      _h3SerializeWindowPrompts();
+      if (typeof renderH3Axes === 'function') { try { renderH3Axes(); } catch (e) {} }
+      if (typeof renderH3Turbo === 'function') { try { renderH3Turbo(); } catch (e) {} }
+      if (typeof updateDerived === 'function') { try { updateDerived(); } catch (e) {} }
+      if (typeof updateCustomizeSummary === 'function') { try { updateCustomizeSummary(); } catch (e) {} }
+    });
   });
   _h3SerializeWindowPrompts();
 }
@@ -3385,6 +3553,10 @@ function toggleH3WindowPrompts(on) {
     localStorage.setItem('phos_h3_winprompts', toggle.checked ? '1' : '0');
   } catch (e) {}
   _h3SerializeWindowPrompts();
+  if (typeof renderH3Axes === 'function') { try { renderH3Axes(); } catch (e) {} }
+  if (typeof renderH3Turbo === 'function') { try { renderH3Turbo(); } catch (e) {} }
+  if (typeof updateDerived === 'function') { try { updateDerived(); } catch (e) {} }
+  if (typeof updateCustomizeSummary === 'function') { try { updateCustomizeSummary(); } catch (e) {} }
 }
 
 // The `?`. Reveals the sentence in place rather than in a title= tooltip, and
@@ -3419,6 +3591,10 @@ function setH3ChainPrompts(listValue) {
     .forEach((t, i) => { t.value = (arr[i] != null) ? arr[i] : ''; });
   if (list) list.hidden = !on;
   _h3SerializeWindowPrompts();
+  if (typeof renderH3Axes === 'function') { try { renderH3Axes(); } catch (e) {} }
+  if (typeof renderH3Turbo === 'function') { try { renderH3Turbo(); } catch (e) {} }
+  if (typeof updateDerived === 'function') { try { updateDerived(); } catch (e) {} }
+  if (typeof updateCustomizeSummary === 'function') { try { updateCustomizeSummary(); } catch (e) {} }
 }
 
 // Kept as the single-key entry point, because a tier key is what every SIDECAR
@@ -3647,28 +3823,43 @@ function _cellAdmitsProSpeedup(cell, engine) {
     }
     if (eng === 'h3') {
       if (cell.pro_draft || cell.draft) return false;
-      if (String(cell.quality || '').toLowerCase() !== 'high') return false;
-      if (String(cell.length || '').toLowerCase() !== '5s') return false;
-      const w = Number(cell.width || 0), h = Number(cell.height || 0);
-      if (w > 0 && h > 0 && w < h) return false;
-      const aspectEl = document.getElementById('h3_aspect') || document.getElementById('aspect');
-      if (aspectEl) {
-        const av = String(aspectEl.value || '').toLowerCase();
-        if (av === '9:16' || av === 'portrait' || av === '3:4' || av === '4:5') return false;
-      }
+      const q = String(cell.quality || '').toLowerCase();
+      if (q !== 'high' && q !== 'high_720p') return false;
       if (typeof _h3ReferenceExtra === 'function' && _h3ReferenceExtra(cell, false) > 0) return false;
       if (typeof h3TriStepOn === 'function' && h3TriStepOn(cell)) {
+        const macOk = (typeof isMacApp !== 'function') || isMacApp();
+        if (!macOk) return false;
+        if (typeof _h3ProStreamedAllowed === 'function' && _h3HasServerStreamedTable('hp1')) {
+          return _h3ProStreamedAllowed('hp1', cell);
+        }
         if (cell.pro_eta_min != null) return true;
         const fh = (typeof H3 === 'object' && H3 && H3.fast_hd) || ((typeof BOOT === 'object' && BOOT && BOOT.h3 && BOOT.h3.fast_hd) || null);
         if (fh && fh.ram_ok === false) return false;
         const ram = Number((typeof BOOT === 'object' && BOOT && BOOT.ram_gb) || 0);
-        return ram === 0 || ram >= 48;
+        return ram === 0 || ram >= Number(fh?.min_ram_gb || (typeof H3 === 'object' && H3?.pro_profile)?.min_ram_gb || 48);
       }
       if (typeof h3FlexTurboOn === 'function' && h3FlexTurboOn(cell)) {
-        if (cell.pro_flex_turbo_min != null) return true;
-        const ram = Number((typeof BOOT === 'object' && BOOT && BOOT.ram_gb) || 0);
         const macOk = (typeof isMacApp !== 'function') || isMacApp();
-        return macOk && _h3IsI2V() && (ram === 0 || ram >= 48);
+        if (!macOk) return false;
+        if (typeof h3FlexTurboFastestOn === 'function' && h3FlexTurboFastestOn(cell)) {
+          return typeof h3FlexTurboFastestAdmitted === 'function' && h3FlexTurboFastestAdmitted(cell);
+        }
+        if (typeof _h3ProStreamedAllowed === 'function' && _h3HasServerStreamedTable('hp3')) {
+          return _h3ProStreamedAllowed('hp3', cell);
+        }
+        if (cell.pro_flex_turbo_min != null) return true;
+        return false;
+      }
+      if (q !== 'high') return false;
+      if (String(cell.length || '').toLowerCase() !== '5s') return false;
+      const w = Number(cell.width || 0), h = Number(cell.height || 0);
+      if (w > 0 && h > 0 && w < h) return false;
+      const orientEl = document.getElementById('h3_orientation');
+      if (orientEl && String(orientEl.value || '').toLowerCase() === 'portrait') return false;
+      const aspectEl = document.getElementById('h3_aspect') || document.getElementById('aspect');
+      if (aspectEl) {
+        const av = String(aspectEl.value || '').toLowerCase();
+        if (av === '9:16' || av === 'portrait' || av === '3:4' || av === '4:5') return false;
       }
       if (typeof h3FlexOn === 'function' && h3FlexOn(cell)) return false;
       if (typeof globalThis.h3TurboOn === 'function' && globalThis.h3TurboOn(cell)) return false;
@@ -3678,6 +3869,76 @@ function _cellAdmitsProSpeedup(cell, engine) {
     }
     return false;
   } catch (e) { return false; }
+}
+function _h3ServerStreamedSpec(profileId) {
+  const map = (typeof H3 === 'object' && H3 && H3.pro_profile && H3.pro_profile.streamed_shapes)
+    || ((typeof BOOT === 'object' && BOOT && BOOT.h3 && BOOT.h3.pro_profile && BOOT.h3.pro_profile.streamed_shapes) || null);
+  if (!map || typeof map !== 'object') return null;
+  const spec = map[profileId];
+  return (spec && typeof spec === 'object') ? spec : null;
+}
+function _h3HasServerStreamedTable(profileId) {
+  return _h3ServerStreamedSpec(profileId) !== null;
+}
+function _h3HasDistinctWindowPrompts(cell, opts) {
+  const win = Math.max(1, Number((cell && cell.chain_windows) || 1));
+  if (win <= 1) return false;
+  const main = String((opts && opts.prompt != null ? opts.prompt
+    : ((document.getElementById('prompt') || {}).value)) || '').trim();
+  if (opts && opts.chainPrompts != null) {
+    if (typeof opts.chainPrompts === 'boolean') return opts.chainPrompts;
+    if (Array.isArray(opts.chainPrompts)) {
+      return opts.chainPrompts.slice(0, win).some(v => {
+        const s = String(v == null ? '' : v).trim();
+        return s.length > 0 && s !== main;
+      });
+    }
+  }
+  const row = document.getElementById('h3WindowPromptsRow');
+  const toggle = document.getElementById('h3WinPromptsToggle');
+  if (!row || row.hidden || !toggle || !toggle.checked) return false;
+  const vals = (typeof _h3WinValues === 'function') ? _h3WinValues().slice(0, win) : [];
+  return vals.some(v => {
+    const s = String(v == null ? '' : v).trim();
+    return s.length > 0 && s !== main;
+  });
+}
+function _h3ProStreamedAllowed(profileId, cell, opts) {
+  if (!cell || cell.dense || cell.fast_hd || cell.pro_draft) return false;
+  if (typeof _h3ReferenceExtra === 'function' && _h3ReferenceExtra(cell, false, opts) > 0) return false;
+  const spec = _h3ServerStreamedSpec(profileId);
+  if (!spec) return profileId !== 'hp4';
+  const q = String(cell.quality || '').toLowerCase();
+  if (profileId === 'hp1' && q === 'high_720p') {
+    if (spec.resident_720p) return true;
+  } else if (profileId !== 'hp4' && spec.resident) {
+    return true;
+  }
+  const cells = Array.isArray(spec.cells) ? spec.cells : [];
+  if (!cells.length) return false;
+  const mode = String((opts && opts.mode != null ? opts.mode : ((document.getElementById('mode') || {}).value || 't2v'))).toLowerCase();
+  const len = String(cell.length || '').toLowerCase();
+  const win = Math.max(1, Number(cell.chain_windows || 1));
+  if (win > 1 && _h3HasDistinctWindowPrompts(cell, opts)) return false;
+  const w = Number(cell.width || 0), h = Number(cell.height || 0);
+  const frames = Number(cell.frames || 0);
+  const orient = (w > 0 && h > 0 && w < h)
+    ? 'portrait'
+    : String((opts && opts.orientation != null ? opts.orientation : ((document.getElementById('h3_orientation') || {}).value || 'landscape'))).toLowerCase();
+  const effW = (orient === 'portrait' && w > h) ? h : w;
+  const effH = (orient === 'portrait' && w > h) ? w : h;
+  return cells.some(c =>
+    c && String(c.mode || '').toLowerCase() === mode
+      && String(c.quality || '').toLowerCase() === q
+      && String(c.length || '').toLowerCase() === len
+      && String(c.orientation || '').toLowerCase() === orient
+      && Math.max(1, Number(c.chain_windows || 1)) === win
+      && (profileId !== 'hp4' || (
+        (!c.width || Number(c.width) === effW)
+        && (!c.height || Number(c.height) === effH)
+        && (!c.frames || !frames || Number(c.frames) === frames)
+      ))
+  );
 }
 function _h3ProHighI2VOn(cell, opts) {
   if (!cell || !_h3IsI2V(opts)) return false;
@@ -3706,34 +3967,42 @@ function _ltxProCellEstimate(cell, kind, opts) {
   if (!cell) return null;
   const st = globalThis.proSpeedStatus || {};
   if (cell.quality === 'standard' && st.standard_720) {
-    const s720 = st.standard_720;
-    // Server-stamped per-Mac Pro estimates cover all offered Standard lengths (3s/5s/7s/10s)
-    // whenever Standard 720p is admitted on this Mac, even while another quality/length is picked
-    // or when the Pro pack has no exact hardware-matched estimate_for_this_mac entry.
-    const hasServerProEta = (cell.pro_eta != null || cell.pro_eta_min != null);
-    const stdChipOk = (s720.offered && s720.admitted === true) || s720.chip_admitted === true;
-    if (hasServerProEta && stdChipOk) {
-      const fOk = !Array.isArray(s720.frames) || !s720.frames.length || s720.frames.includes(Number(cell.frames));
-      if (fOk) {
-        if (kind === 'speed_eta' && cell.pro_eta) return cell.pro_eta;
-        if (kind === 'speed_min' && cell.pro_eta_min != null) return cell.pro_eta_min;
-        if (kind === 'draft_eta' && cell.pro_draft_eta) return cell.pro_draft_eta;
-        if (kind === 'draft_min' && cell.pro_draft_eta_min != null) return cell.pro_draft_eta_min;
-      }
+    let _cw = Number(cell.width || 0), _ch = Number(cell.height || 0);
+    if (!cell.picker_size && opts && opts.aspect && typeof _aspectDims === 'function') {
+      const d = _aspectDims(opts.aspect, 'standard');
+      if (d && d.w && d.h) { _cw = Number(d.w); _ch = Number(d.h); }
     }
-    if (typeof proSpeedStd720Matched !== 'function' || !proSpeedStd720Matched(st)) return null;
-    if (!s720.selection || Number(cell.frames) !== Number(s720.selection.frames)) return null;
-    if (kind === 'speed_eta' && cell.pro_eta) return cell.pro_eta;
-    if (kind === 'speed_min' && cell.pro_eta_min != null) return cell.pro_eta_min;
-    if (kind === 'draft_eta' && cell.pro_draft_eta) return cell.pro_draft_eta;
-    if (kind === 'draft_min' && cell.pro_draft_eta_min != null) return cell.pro_draft_eta_min;
-    const est = s720.estimate_for_this_mac || null;
-    if (!est) return null;
-    if (kind === 'speed_eta') return est.faster_eta || null;
-    if (kind === 'draft_eta') return est.draft_eta || null;
-    if (kind === 'speed_min') return est.faster_min != null ? est.faster_min : null;
-    if (kind === 'draft_min') return est.draft_min != null ? est.draft_min : null;
-    return null;
+    const _compactStd = _cw > 0 && _ch > 0 && (_cw * _ch <= 1024 * 576) && Math.max(_cw, _ch) <= 1024;
+    if (!_compactStd) {
+      const s720 = st.standard_720;
+      // Server-stamped per-Mac Pro estimates cover all offered Standard lengths (3s/5s/7s/10s)
+      // whenever Standard 720p is admitted on this Mac, even while another quality/length is picked
+      // or when the Pro pack has no exact hardware-matched estimate_for_this_mac entry.
+      const hasServerProEta = (cell.pro_eta != null || cell.pro_eta_min != null);
+      const stdChipOk = (s720.offered && s720.admitted === true) || s720.chip_admitted === true;
+      if (hasServerProEta && stdChipOk) {
+        const fOk = !Array.isArray(s720.frames) || !s720.frames.length || s720.frames.includes(Number(cell.frames));
+        if (fOk) {
+          if (kind === 'speed_eta' && cell.pro_eta) return cell.pro_eta;
+          if (kind === 'speed_min' && cell.pro_eta_min != null) return cell.pro_eta_min;
+          if (kind === 'draft_eta' && cell.pro_draft_eta) return cell.pro_draft_eta;
+          if (kind === 'draft_min' && cell.pro_draft_eta_min != null) return cell.pro_draft_eta_min;
+        }
+      }
+      if (typeof proSpeedStd720Matched !== 'function' || !proSpeedStd720Matched(st)) return null;
+      if (!s720.selection || Number(cell.frames) !== Number(s720.selection.frames)) return null;
+      if (kind === 'speed_eta' && cell.pro_eta) return cell.pro_eta;
+      if (kind === 'speed_min' && cell.pro_eta_min != null) return cell.pro_eta_min;
+      if (kind === 'draft_eta' && cell.pro_draft_eta) return cell.pro_draft_eta;
+      if (kind === 'draft_min' && cell.pro_draft_eta_min != null) return cell.pro_draft_eta_min;
+      const est = s720.estimate_for_this_mac || null;
+      if (!est) return null;
+      if (kind === 'speed_eta') return est.faster_eta || null;
+      if (kind === 'draft_eta') return est.draft_eta || null;
+      if (kind === 'speed_min') return est.faster_min != null ? est.faster_min : null;
+      if (kind === 'draft_min') return est.draft_min != null ? est.draft_min : null;
+      return null;
+    }
   }
   if (kind === 'speed_eta') return cell.pro_eta || cell.pro_speed_eta || null;
   if (kind === 'draft_eta') return cell.pro_draft_eta || null;
@@ -3767,7 +4036,7 @@ function _ltxProRecipeEligible(cell, opts) {
     if (cell && cell.quality === '1080p' && longMode && longMode !== 'native') return false;
     if (cell && cell.quality === 'standard' && st.standard_720) {
       let _cw = Number(cell.width || 0), _ch = Number(cell.height || 0);
-      if (opts.aspect && typeof _aspectDims === 'function') {
+      if (!cell.picker_size && opts.aspect && typeof _aspectDims === 'function') {
         const d = _aspectDims(opts.aspect, 'standard');
         if (d && d.w && d.h) { _cw = Number(d.w); _ch = Number(d.h); }
       }
@@ -3828,13 +4097,14 @@ function ltxCellEtaMin(cell) {
 // Inline handlers in the markup and the other files resolve these through
 // the global scope; everything NOT listed here is private to this module.
 Object.assign(globalThis, {
-  imageModelRows, imageModelForValue, syncImageVersions, pickImageModel,
+  imageModelRows, imageModelForValue, savedImageVersion, syncImageVersions, pickImageModel,
   engineById, defaultEngine, engineStatus, engineServesMode,
   h3ResolveTierKey, h3TierByKey, h3CellFor, h3CurrentCell,
   setH3Upscale, setH3FaceFixAfter, setH3Orientation, setH3Steps, h3TurboPillSub,
   h3V13State, h3V13On,
   renderH3Turbo, setH3Turbo, syncModeStripToEngine, modeChipEngineClick, renderEngineSwitch, h3FlexSubmitBlock,
   setH3Speed, h3SpeedOfParams, h3FlexOn, h3FlexState, h3FlexTurboOn, h3FlexTurboState,
+  h3FlexTurboFastestPref, h3FlexTurboFastestAdmitted, h3FlexTurboFastestOn, setH3FlexTurboFastest,
   h3FlexTurboPickerEntry, h3FlexTurboPickerStatus, h3FlexTurboPickerClick, h3EstimateLine, setH3TriStep, h3TriStepOn, h3TriStepState,
   setH3CleanSound, h3CleanSoundOn, h3CleanSoundPref, h3RevoiceState,
   h3JobSpeedLabel, h3JobShapeLabel, ltxCellEtaBasis, h3CellEtaBasis,

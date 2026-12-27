@@ -1,6 +1,8 @@
 let faceFixPlanRequest = 0;
 let faceFixPlanPath = null;
 let faceFixPlanTimer = null;
+let _h3MemChoicesShownJob = '';
+let _imgRamChoicesShownJob = '';
 // webapp/js/queue.js — extracted verbatim from the panel page's inline
 // script block (slice 3 of docs/ARCHITECTURE.md). ES module: top-level
 // declarations are module-private; the publish block at the bottom is
@@ -297,6 +299,9 @@ function _ltxFinishRecipeOpts(cell, source) {
   }
   if (r.aspect) opts.aspect = String(r.aspect);
   if (r.schedule_preset != null) opts.schedulePreset = String(r.schedule_preset);
+  if (r.pro_speedup_choice != null) opts.proSpeedupChoice = r.pro_speedup_choice;
+  if (r.has_character != null) opts.hasCharacter = r.has_character;
+  if (r.hdr != null) opts.hasHdr = r.hdr;
   return Object.keys(opts).length ? opts : undefined;
 }
 
@@ -529,9 +534,11 @@ async function h3FinishActive() {
 // above) — Extend and Keyframe don't carry a "same length, higher quality"
 // concept the way a fixed-duration T2V/I2V render does.
 
-function ltxTierByKeyExact(key) {
+function ltxTierByKeyExact(key, recipe) {
   if (!key) return null;
-  return ((BOOT.ltx || {}).tiers || []).find(t => t.key === key) || null;
+  const cell = ((BOOT.ltx || {}).tiers || []).find(t => t.key === key) || null;
+  const size = recipe?.sizes?.[key];
+  return cell && size ? { ...cell, ...size, picker_size: true } : cell;
 }
 
 // The length KEY for a raw frame count — the mirror of ltxCurrentLength()'s
@@ -548,18 +555,19 @@ function _ltxLengthKeyForFrames(frames) {
 
 // The cells a clip can be finished at: same length, every quality above the
 // one it was rendered at, offered and available on this install.
-function ltxFinishTargets(srcCell) {
+function ltxFinishTargets(srcCell, recipe) {
   if (!srcCell) return [];
   const order = ((BOOT.ltx || {}).qualities || []).map(q => q.key);
   const from = order.indexOf(srcCell.quality);
   if (from < 0) return [];
   return order.slice(from + 1)
-    .map(q => ltxCellFor(q, srcCell.length))
+    .map(q => recipe?.sizes?.[q + '_' + srcCell.length]
+      ? ltxTierByKeyExact(q + '_' + srcCell.length, recipe) : ltxCellFor(q, srcCell.length))
     .filter(c => c && c.available !== false);
 }
 
-function ltxFinishTierKey(srcCell) {
-  const targets = ltxFinishTargets(srcCell);
+function ltxFinishTierKey(srcCell, recipe) {
+  const targets = ltxFinishTargets(srcCell, recipe);
   if (!targets.length) return null;
   let saved = null;
   try { saved = localStorage.getItem('phos_ltx_finish_quality'); } catch (e) {}
@@ -578,11 +586,11 @@ function ltxFinishSetTier(key) {
 // render's sidecar params and the tier to finish at, the exact #genForm
 // field→value map that reproduces the clip at the new quality, or null when
 // the sidecar isn't a finishable LTX t2v/i2v draft.
-function ltxFinishFieldsFromSidecar(p, tierKey) {
+function ltxFinishFieldsFromSidecar(p, tierKey, recipe) {
   if (!p || typeof p !== 'object') return null;
   if (p.engine && p.engine !== 'ltx') return null;
   if (!tierKey) return null;
-  const target = ltxTierByKeyExact(tierKey);
+  const target = ltxTierByKeyExact(tierKey, recipe);
   if (!target) return null;
   // Codex UI-2: only a plain t2v/i2v draft has a "same shot, more detail"
   // re-render. Every other mode (keyframe, extend, a2v, i2v_clean_audio,
@@ -595,7 +603,7 @@ function ltxFinishFieldsFromSidecar(p, tierKey) {
   // whatever the FORM's aspect was (a landscape clip finished as portrait when
   // the form was left on Portrait). Read it off the clip's own canvas.
   const sw = Number(p.width) || 0, sh = Number(p.height) || 0;
-  const aspect = !(sw > 0 && sh > 0) ? ''
+  const aspect = !(sw > 0 && sh > 0) ? (target.picker_size ? 'landscape' : '')
     : (sw === sh) ? 'square'
     : (sh > sw) ? ((Math.abs(sw / sh - 0.8) < 0.02) ? 'portrait_4_5' : 'vertical')
     : 'landscape';
@@ -657,8 +665,8 @@ function _syncLtxFinishAffordance(o) {
   const lengthKey = o ? _ltxLengthKeyForFrames(o.frames) : null;
   const srcTier = (o && o.engine === 'ltx' && lengthKey && _ltxFinishableMode(o.mode))
     ? ltxCellFor(o.quality, lengthKey) : null;
-  const targetKey = srcTier ? ltxFinishTierKey(srcTier) : null;
-  const target = targetKey ? ltxTierByKeyExact(targetKey) : null;
+  const targetKey = srcTier ? ltxFinishTierKey(srcTier, o.finish_recipe) : null;
+  const target = targetKey ? ltxTierByKeyExact(targetKey, o.finish_recipe) : null;
   if (!srcTier || !target) return false;
   wrap.style.display = '';
   const name = String(target.label).replace(/\s*·\s*/g, ' ').trim();
@@ -674,7 +682,7 @@ function _syncLtxFinishAffordance(o) {
     btn.onclick = ltxFinishActive;
   }
   if (sel) {
-    const opts = ltxFinishTargets(srcTier)
+    const opts = ltxFinishTargets(srcTier, o.finish_recipe)
       .map(t => `<option value="${escapeHtml(t.key)}"${t.key === target.key ? ' selected' : ''}>`
               + `${escapeHtml(t.label)} · ${escapeHtml(_ltxEta(t))}</option>`)
       .join('');
@@ -722,8 +730,8 @@ async function ltxFinishActive() {
   const srcTier = (o && o.engine === 'ltx' && lengthKey && _ltxFinishableMode(o.mode))
     ? ltxCellFor(o.quality, lengthKey) : null;
   if (!srcTier) return;                     // button shouldn't be visible
-  const targetKey = ltxFinishTierKey(srcTier);
-  const target = targetKey ? ltxTierByKeyExact(targetKey) : null;
+  const targetKey = ltxFinishTierKey(srcTier, o.finish_recipe);
+  const target = targetKey ? ltxTierByKeyExact(targetKey, o.finish_recipe) : null;
   if (!target) return;
 
   let p = null;
@@ -738,7 +746,8 @@ async function ltxFinishActive() {
     }
     return;
   }
-  const fields = ltxFinishFieldsFromSidecar(p, target.key);
+  if (o.path && activePath !== o.path) return;
+  const fields = ltxFinishFieldsFromSidecar(p, target.key, o.finish_recipe);
   if (!fields) {
     if (typeof phosToast === 'function') {
       phosToast('Finish: this clip\'s sidecar is missing what the re-render needs.',
@@ -777,6 +786,19 @@ async function ltxFinishActive() {
     if (typeof _setCropFocus === 'function') _setCropFocus('image', fields.image_crop_focus);
   }
   // Adapters before the shape, same ordering h3FinishActive uses.
+  if (target.picker_size) {
+    // A previous selection in Manual must not leak into Finish. Restore the
+    // source's cast and voice before rebuilding its quality preset.
+    const cast = p.character_ids || (p.character_id ? [p.character_id] : []);
+    if (typeof applyCharacterSelections === 'function') applyCharacterSelections(cast);
+    const voice = document.getElementById('renderVoice');
+    if (voice) voice.value = p.voice_id || (p.voice_phrases?.length ? 'inherit' : 'default');
+    const method = document.getElementById('renderVoiceMethod');
+    if (method) method.value = p.voice_method || 'voice_pass';
+    const noVoice = document.getElementById('noVoice');
+    if (noVoice) noVoice.checked = !!p.no_voice;
+    if (p.voice_id && p.voice_adapter) fields.loras = fields.loras.filter(l => l.path !== p.voice_adapter);
+  }
   _restoreLoraPicker(fields.loras);
   const accelEl = document.getElementById('accel');
   if (accelEl) accelEl.value = fields.accel;
@@ -794,6 +816,16 @@ async function ltxFinishActive() {
   // (a 720p-exported draft finished with export off). Method rides along.
   if (fields.upscale && typeof setUpscale === 'function') setUpscale(fields.upscale);
   if (fields.upscale_method && typeof setUpscaleMethod === 'function') setUpscaleMethod(fields.upscale_method);
+  if (target.picker_size) {
+    setSchedPreset(p.schedule_preset || '');
+    setI2vRefMode(p.i2v_reference_mode || 'anchor');
+    setTemporalMode(p.long_mode === 'windows' ? 'windows' : p.temporal_mode || 'native');
+    document.getElementById('hdr').value = p.hdr ? 'on' : 'off';
+    document.getElementById('crisperToggle').checked = !!p.crisper_detail;
+    document.getElementById('pro_speedup_choice').value = p.pro_speedup_choice || 'on';
+    document.getElementById('pro_fast_draft').value = p.pro_fast_draft || 'off';
+    refreshLtxPickerSizes({force: true, finishTarget: target});
+  }
   document.getElementById('seed').value = fields.seed;
   if (typeof _syncSeedLockChip === 'function') { try { _syncSeedLockChip(); } catch (e) {} }
   if (typeof updateCustomizeSummary === 'function') { try { updateCustomizeSummary(); } catch (e) {} }
@@ -809,7 +841,9 @@ async function ltxFinishActive() {
     return;
   }
   if (typeof phosToast === 'function') {
-    const _ltxFinEta = (typeof _ltxFinishTargetEta === 'function') ? _ltxFinishTargetEta(target, fields) : ((typeof ltxCellEta === 'function' && ltxCellEta(target)) || target.pro_eta || target.eta);
+    const _ltxFinEta = (typeof _ltxFinishTargetEta === 'function')
+      ? _ltxFinishTargetEta(target, target.picker_size ? o : fields)
+      : ((typeof ltxCellEta === 'function' && ltxCellEta(target)) || target.pro_eta || target.eta);
     phosToast(`Finishing at ${target.label} · ${_ltxFinEta} · seed ${fields.seed}`,
               { kind: 'success' });
   }
@@ -1004,6 +1038,7 @@ function setEngine(engine, opts) {
                 h: (_asp === 'vertical' ? _preset.w : _preset.h) };
           _wEl.value = String(_dims.w);
           _hEl.value = String(_dims.h);
+          if (typeof rememberLtxPickerSize === 'function') rememberLtxPickerSize();
         }
       }
     }
@@ -1176,8 +1211,10 @@ function updateH3Availability(s) {
                || ((((next.drafts || {}).pro_setup || {}).state) !== (((H3.drafts || {}).pro_setup || {}).state))
                || ((((next.drafts || {}).pro_setup || {}).reason) !== (((H3.drafts || {}).pro_setup || {}).reason))
                || ((next.tiers || []).length !== (H3.tiers || []).length)
-               || ((next.tiers || []).map(t => [t.key, t.pro_eta_min, t.pro_flex_turbo_min, t.pro_best_min_i2v].join(':')).join('|')
-                   !== (H3.tiers || []).map(t => [t.key, t.pro_eta_min, t.pro_flex_turbo_min, t.pro_best_min_i2v].join(':')).join('|'));
+               || ((next.tiers || []).map(t => [t.key, t.pro_eta_min, t.pro_flex_turbo_min, t.pro_flex_turbo_fastest_min, t.pro_best_min_i2v].join(':')).join('|')
+                   !== (H3.tiers || []).map(t => [t.key, t.pro_eta_min, t.pro_flex_turbo_min, t.pro_flex_turbo_fastest_min, t.pro_best_min_i2v].join(':')).join('|'))
+               || (JSON.stringify((next.pro_profile || {}).streamed_shapes || null)
+                   !== JSON.stringify((H3.pro_profile || {}).streamed_shapes || null));
   // BOTH bindings, and they must stay the same object: the H3-specific code
   // reads `H3` on nearly every line, the registry reads the probe map. A
   // divergence here is a switcher showing "not installed" over a working
@@ -1742,7 +1779,7 @@ function enhanceLoraNote(res) {
 // prompt_looks_non_latin() server-side exactly (same ranges), so the hint
 // and the toggle it feeds never disagree with what Enhance itself checks.
 function promptLooksNonLatin(text) {
-  return /[぀-ヿ㐀-䶿一-鿿가-힯Ѐ-ӿ؀-ۿ֐-׿฀-๿]/.test(text || '');
+  return /[぀-ヿ㐀-䶿一-鿿가-힯Ѐ-ӿ؀-ۿ֐-׿฀-๿ऀ-ൿ]/.test(text || '');
 }
 function updateLangHint() {
   const ta = document.getElementById('prompt');
@@ -1901,11 +1938,23 @@ function _aspectDims(aspectKey, qualityKey) {
     const p1080 = QUALITY_PRESETS['1080p'] || QUALITY_PRESETS['standard'];
     return aspectKey === 'vertical' ? { w: p1080.h, h: p1080.w } : { w: p1080.w, h: p1080.h };
   }
+  if (typeof BOOT !== 'undefined' && BOOT.ltx?.picker_sizes && typeof ltxCurrentLength === 'function'
+      && ['t2v', 'i2v', 'i2v_clean_audio'].includes(document.getElementById('mode')?.value)) {
+    const size = BOOT.ltx.picker_sizes[`${qualityKey}_${ltxCurrentLength()}`]?.[aspectKey]
+      || BOOT.ltx.picker_safe?.[`${qualityKey}_5s`]?.[aspectKey];
+    if (size) return { w: size.width, h: size.height };
+  }
   const fixed = ASPECTS[aspectKey];
   if (fixed && (aspectKey === 'square' || aspectKey === 'portrait_4_5')) {
     return { w: fixed.w, h: fixed.h };
   }
   const preset = QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS['standard'];
+  if (typeof BOOT !== 'undefined' && BOOT && BOOT.ltx && BOOT.ltx.eight_gb_cap && qualityKey !== 'quick') {
+    if (aspectKey === 'vertical') return { w: 384, h: 640 };
+    if (aspectKey === 'square') return { w: 512, h: 512 };
+    if (aspectKey === 'portrait_4_5') return { w: 512, h: 640 };
+    return { w: 640, h: 384 };
+  }
   const vertical = (aspectKey === 'vertical' && qualityKey !== 'quick');
   return vertical ? { w: preset.h, h: preset.w } : { w: preset.w, h: preset.h };
 }
@@ -1997,6 +2046,7 @@ function applyAspect(key) {
   const dims = _aspectDims(key, q);
   document.getElementById('width').value  = dims.w;
   document.getElementById('height').value = dims.h;
+  if (typeof rememberLtxPickerSize === 'function' && rememberLtxPickerSize()) renderTierAxes('ltx');
   updateCustomizeSummary();
   updateDerived();
 }
@@ -2158,7 +2208,98 @@ function updateDerivedForClampedMode(mode) {
   const qualityMeta = document.getElementById('qualityMeta');
   if (qualityMeta && card) qualityMeta.textContent = `${card.width}×${card.height}`;
 }
+// Old drafts and clips have no preset marker. Only recognise the two full
+// source canvases, never a smaller saved size that happens to match a clamp.
+function rememberLtxPickerSize(restored) {
+  if (typeof BOOT === 'undefined' || !BOOT.ltx?.picker_sizes) return;
+  const w = document.getElementById('width'), h = document.getElementById('height');
+  delete w.dataset.ltxPickerSize;
+  const qualities = ['balanced', 'standard'];
+  if (!qualities.includes(ltxCurrentQuality())) return;
+  if (restored && !restored.pickerPreset) {
+    const vertical = document.getElementById('aspect').value === 'vertical';
+    const full = BOOT.ltx.qualities.some(q => qualities.includes(q.key)
+      && q.native_width === Number(vertical ? h.value : w.value)
+      && q.native_height === Number(vertical ? w.value : h.value));
+    if (!full || restored.engine === 'h3') return;
+  }
+  w.dataset.ltxPickerSize = w.value + 'x' + h.value;
+  return true;
+}
+
+let ltxPickerQuery;
+let ltxPickerTimer;
+function refreshLtxPickerSizes(opts) {
+  opts = opts || {};
+  if (typeof BOOT === 'undefined' || !BOOT.ltx?.picker_sizes) return;
+  if (currentEngine() !== 'ltx' || !['t2v', 'i2v', 'i2v_clean_audio'].includes(document.getElementById('mode')?.value)) {
+    clearTimeout(ltxPickerTimer);
+    ltxPickerQuery = undefined;
+    return;
+  }
+  const form = new FormData(document.getElementById('genForm'));
+  const query = new URLSearchParams();
+  for (const key of ['mode', 'quality', 'frames', 'prompt', 'prompt_plain', 'dialogue_lang',
+    'character_id', 'character_ids', 'voice_character_id', 'voice_id', 'voice_method',
+    'speaker_voices', 'no_voice', 'hdr', 'crisper_detail', 'pro_speedup_choice', 'pro_fast_draft',
+    'schedule_preset', 'temporal_mode', 'accel', 'i2v_reference_mode', 'upscale', 'upscale_method']) {
+    if (form.get(key)) query.set(key, form.get(key));
+  }
+  if (!document.getElementById('width').dataset.ltxPickerSize) {
+    query.set('width', form.get('width'));
+    query.set('height', form.get('height'));
+  }
+  query.set('styles', (form.get('loras') && form.get('loras') !== '[]') ? '1' : '0');
+  // A Pro installation may become offered while the same form is open.
+  const signature = JSON.stringify([query.toString(), form.get('loras'), !!globalThis.proSpeedStatus?.offered]);
+  if (!opts.force && ltxPickerQuery?.signature === signature) return;
+  // Compare request identities too: on -> off -> on may return out of order.
+  const request = { signature };
+  ltxPickerQuery = request;
+  clearTimeout(ltxPickerTimer);
+  // Never display a previous recipe while the server resolves the new one.
+  // Both tables come from the worker's sizing rule. Preserve custom inputs.
+  const repaint = sizes => {
+    BOOT.ltx.picker_sizes = sizes;
+    const w = document.getElementById('width'), h = document.getElementById('height');
+    if (w.dataset.ltxPickerSize === w.value + 'x' + h.value) {
+      const dims = _aspectDims(document.getElementById('aspect').value, ltxCurrentQuality());
+      w.value = dims.w;
+      h.value = dims.h;
+      rememberLtxPickerSize();
+    }
+    renderTierAxes('ltx');
+    updateCustomizeSummary();
+    if (!opts.deriving || sizes !== BOOT.ltx.picker_safe) updateDerived();
+  };
+  const safe = BOOT.ltx.picker_safe;
+  // Finish has already been priced by the server. Mirror only that one
+  // resolved cell while fetching the remaining choices for the loaded form.
+  const target = opts.finishTarget;
+  const aspect = document.getElementById('aspect').value;
+  repaint(target ? { ...safe, [target.key]: { ...safe[target.key], [aspect]: target } } : safe);
+  if (ltxPickerQuery !== request) return;
+  ltxPickerTimer = setTimeout(async () => {
+    try {
+      const response = await fetch('/ltx/picker-sizes', {method: 'POST', body: query});
+      if (!response.ok) throw new Error();
+      const sizes = await response.json();
+      if (ltxPickerQuery !== request || currentEngine() !== 'ltx'
+          || document.getElementById('mode').value !== query.get('mode')) return;
+      if (!sizes?.standard_5s || !sizes?.balanced_5s) throw new Error();
+      repaint(sizes);
+    } catch (_) {
+      // Leave the compact table in place. Allow the next edit to retry.
+      if (ltxPickerQuery === request) {
+        if (target) repaint(safe);
+        ltxPickerQuery = undefined;
+      }
+    }
+  }, 100);
+}
+
 function updateDerived() {
+  if (typeof refreshLtxPickerSizes === 'function') refreshLtxPickerSizes({deriving: true});
   // S7HT9P7G: guarded like windowPromptsInput below; the fake-browser
   // harnesses extract updateDerived without the Face Fix plan helper.
   if (typeof refreshFaceFixPlan === 'function') refreshFaceFixPlan();
@@ -2263,7 +2404,9 @@ function updateDerived() {
           const cell = ltxCurrentCell();
           if (!cell || !cell.quality_label) return null;
           let deliveredRes = `${w}×${h}`;
-          if (upscale === 'fit_720p') {
+          if (cell.picker_size && BOOT.ltx.picker_sizes !== BOOT.ltx.picker_safe) {
+            deliveredRes = cell.delivered_spec;
+          } else if (upscale === 'fit_720p') {
             deliveredRes = (w >= h) ? '1280×720' : '720×1280';
           } else if (upscale === 'x2') {
             deliveredRes = `${w * 2}×${h * 2}`;
@@ -2728,8 +2871,10 @@ function _h3RefsUpdate() {
   const more = document.getElementById('h3RefsMore');
   if (more) more.style.display = (on && info.available) ? '' : 'none';
   const get = document.getElementById('h3RefsGet');
-  if (get) get.style.display = (on && !info.available) ? '' : 'none';
-  if (on && !info.available) _h3RefsGetRender(info);
+  const gap = on && document.getElementById('h3_reference3')?.value && !document.getElementById('h3_reference2')?.value;
+  const selection = gap ? {reason: 'gap'} : null;
+  if (get) get.style.display = (on && (!info.available || selection)) ? '' : 'none';
+  if (on && (!info.available || selection)) _h3RefsGetRender(info, selection);
   if (!on) {
     for (const k of ['h3_reference2', 'h3_reference3']) {
       const el = document.getElementById(k);
@@ -2740,7 +2885,7 @@ function _h3RefsUpdate() {
 // The Get panel: what the download takes (always visible before it starts), whether this Mac has the
 // memory and the disk for it (said BEFORE anything is fetched), then live progress, then a plain
 // reason and "Resume" when it stopped.
-function _h3RefsGetRender(info) {
+function _h3RefsGetRender(info, selection) {
   const pl = info.plan || {};
   const plan = document.getElementById('h3RefsPlan');
   if (plan) plan.textContent = _h3RefsPlanText(pl);
@@ -2752,7 +2897,10 @@ function _h3RefsGetRender(info) {
   // The installed Hailuo H3 is too old for References (its runner has no reference pass): the
   // download would not help, so the one line says to update Hailuo H3 instead of the Get panel.
   const oldRunner = info.reason === 'runner';
-  if (oldRunner) {
+  if (selection) blocker = h3RefsRefusalText(selection);
+  else if (info.reason === 'base') blocker = info.blocker?.error;
+  else if (info.reason === 'reader') blocker = h3RefsRefusalText(info);
+  else if (oldRunner) {
     blocker = T('queue.h3_refs_update_h3', 'References needs a newer Hailuo H3. ')
       + distText(T('queue.h3_refs_update_h3_pinokio', 'Press Update in Pinokio (your downloads stay), then come back.'),
                  T('queue.h3_refs_update_h3_mac', 'Phosphene updates it by itself; if this stays, quit and reopen Phosphene.'));
@@ -2765,11 +2913,11 @@ function _h3RefsGetRender(info) {
     check.hidden = !blocker;
     check.textContent = blocker;
   }
-  // A Mac below the memory floor gets the one line only: no download to explain, no button to press.
-  const tooSmall = pl.ram_ok === false || oldRunner;
-  if (plan) plan.hidden = tooSmall;
+  // When a download cannot resolve the refusal, show just the remedy.
+  const hideDownload = !!selection || pl.ram_ok === false || oldRunner || ['reader', 'base'].includes(info.reason);
+  if (plan) plan.hidden = hideDownload;
   const row = document.querySelector('#h3RefsGet .h3-refs-get-row');
-  if (row) row.hidden = tooSmall;
+  if (row) row.hidden = hideDownload;
   if (btn) {
     btn.disabled = !!info.installing || !!blocker;
     const resume = !!info.error || Number(pl.have_gb || 0) > 0.5;
@@ -2848,6 +2996,7 @@ function _h3RefsRestore(on, ref2, ref3) {
   if (!sw) return;
   const info = _h3RefsInfo();
   sw.checked = !!on && !!info.offered && !info.locked;
+  if (typeof PX !== 'undefined') PX.singleRefsPath = sw.checked && !ref2 && !ref3 ? _pxVal('h3_reference') : '';
   if (typeof pickerSetImage === 'function') {
     try { pickerSetImage('h3_reference2', sw.checked ? (ref2 || '') : '', { snapAspect: false }); } catch (e) {}
     try { pickerSetImage('h3_reference3', sw.checked ? (ref3 || '') : '', { snapAspect: false }); } catch (e) {}
@@ -2905,18 +3054,25 @@ function h3RefsSubmitBlock(fd) {
   const wants = !!(sw && sw.checked) || !!(fd && fd.get('h3_refs'));
   if (!wants) return false;
   const info = _h3RefsInfo();
-  if (!info.offered || info.locked || info.available) return false;
+  if (!info.offered || info.locked) return false;
   const pl = info.plan || {};
-  const warn = (m) => {
-    if (typeof phosToast === 'function') phosToast(m, { kind: 'warn', duration: 6000 });
-    else alert(m);
-  };
+  const warn = h3RefsWarn;
+  if (pl.ram_ok === false) {
+    warn(h3RefsRefusalText({reason: 'ram', min_ram_gb: pl.min_ram_gb, ram_gb: pl.ram_gb}));
+    return true;
+  }
+  const picture = key => String((fd ? fd.get(key) : document.getElementById(key)?.value) || '').trim();
+  if (picture('h3_reference3') && !picture('h3_reference2')) {
+    warn(h3RefsRefusalText({reason: 'gap'}));
+    return true;
+  }
+  if (info.available) return false;
   if (info.installing) {
     _h3RefsFocusGet();
     warn(T('queue.h3_refs_submit_installing', 'References is still downloading and setting up on this Mac. Generate again when it finishes, or switch References off.'));
     return true;
   }
-  if (info.reason === 'runner' || pl.ram_ok === false || pl.disk_ok === false) {
+  if (info.reason === 'base' || info.reason === 'reader' || info.reason === 'runner' || pl.disk_ok === false) {
     _h3RefsUpdate();
     _h3RefsFocusGet();
     const chk = document.getElementById('h3RefsCheck');
@@ -3427,6 +3583,7 @@ async function deleteUpload(path) {
 // #characterIdInput is disabled while this area is in use, because a posted character_id makes
 // make_job overwrite the three picture fields with that one character's pictures.
 const PX = {
+  singleRefsPath: '',
   list: [],        // [{path, kind: 'face'|'char'|'where', id, name, pics}] people first, the place last
   target: null,    // {slot: 'start'|'who'|'where', n}
   start: '',       // the ORIGINAL start picture (#image may hold a framed copy of it)
@@ -3528,7 +3685,21 @@ function _pxSlots() {
     .forEach((path, k) => out.push({ item: it, kind: it.kind, path, k })));
   return out.slice(0, Math.max(cap, 1));
 }
+function _pxSingleRefsAllowed(slots) {
+  return currentMode === 't2v' && _pxRefsShown() && !_pxLocked()
+    && slots.length === 1 && slots[0].kind !== 'where';
+}
+function _pxWantsRefs(slots) {
+  return _pxNeedRefs(slots) || (_pxSingleRefsAllowed(slots) && PX.singleRefsPath === slots[0].path);
+}
+function picturesSingleRefsChanged(input) {
+  PX.singleRefsPath = input.checked ? _pxVal('h3_reference') : '';
+  _pxWrite();
+}
 function _pxExpected() {
+  // A redraw of an old recipe must not silently move Picture 3 into slot 2.
+  // A deliberate picture edit clears PX.restored and rebuilds the slots.
+  if (PX.restored && PX.written?.[2] && !PX.written[1] && _pxCap() > 1) return PX.written.slice();
   const used = _pxSlots();
   const paths = used.map(x => x.path);
   if (!_pxNeedRefs(used)) return [paths[0] || '', '', ''];
@@ -3543,7 +3714,8 @@ function _pxWrite() {
   const used = _pxSlots();
   const want = _pxExpected();
   const sw = document.getElementById('h3_refs');
-  if (sw) sw.checked = _pxNeedRefs(used) && _pxRefsShown() && !_pxLocked();
+  if (!used.some(slot => slot.path === PX.singleRefsPath)) PX.singleRefsPath = '';
+  if (sw) sw.checked = _pxWantsRefs(used) && _pxRefsShown() && !_pxLocked();
   PX.written = want.slice();
   // One write: the per-field updates below each run updateDerived(); none of them may read a
   // half-written set as someone else's change (that turned a place into a face).
@@ -4036,9 +4208,12 @@ function picturesSync() {
     const whoSlots = whoGroup.querySelector('.px-slots');
     if (whoSlots) whoSlots.hidden = flexOn || compactTextEmpty;
   }
-  const people = _pxPeople(), used = _pxUsed(), slots = _pxSlots(), refs = _pxNeedRefs(slots);
+  const people = _pxPeople(), used = _pxUsed(), slots = _pxSlots(), refs = _pxWantsRefs(slots);
+  _pxSyncSingleRefs(slots, refs);
   const usedSet = new Set(used);
-  const nosOf = (it) => slots.map((s, i) => s.item === it ? i + 1 : 0).filter(Boolean);
+  const gap = PX.restored && fields[2] && !fields[1];
+  const numberOf = i => gap && i === 1 ? 3 : i + 1;
+  const nosOf = (it) => slots.map((s, i) => s.item === it ? numberOf(i) : 0).filter(Boolean);
   const picNo = (it) => { const ns = nosOf(it); return ns.length > 1 && ns[ns.length - 1] - ns[0] === ns.length - 1 ? ns[0] + '–' + ns[ns.length - 1] : ns.join(', '); };
   const pathsOf = (it) => slots.filter(s => s.item === it).map(s => s.path);
   sec.querySelectorAll('[data-px-slot="who"]').forEach(el => {
@@ -4113,7 +4288,7 @@ function picturesSync() {
     meter.hidden = !show;
     if (show) {
       const cells = Array.from({ length: cap }, (_, i) => {
-        const s = slots[i];
+        const s = slots.find((_, k) => numberOf(k) === i + 1);
         if (!s) return `<span class="px-meter-cell is-free" title="${escapeHtml(T('pictures.meter_free', 'Free'))}"></span>`;
         const who = s.kind === 'char' ? s.item.name : s.kind === 'where' ? T('pictures.the_place', 'the place') : T('pictures.a_person', 'a person');
         const src = s.kind === 'char' ? _pxCharThumb(s.item.id, s.item.pics.indexOf(s.path)) : _pxThumbFor(s.item);
@@ -4125,7 +4300,7 @@ function picturesSync() {
     }
   }
   if (lab) {
-    const parts = slots.map((s, i) => T('pictures.picture_n', 'Picture {n}', { n: i + 1 }) + ' = '
+    const parts = slots.map((s, i) => T('pictures.picture_n', 'Picture {n}', { n: numberOf(i) }) + ' = '
       + (s.kind === 'char' ? s.item.name : s.kind === 'where' ? T('pictures.the_place', 'the place') : T('pictures.a_person', 'a person')));
     lab.textContent = T('pictures.three_total', 'A shot takes {cap} pictures in total. Each character and the place get one; free ones go to characters with more pictures of their own. Click a small picture under a character to swap which one it uses.', { cap })
       + (refs ? ' ' + T('pictures.labels', 'Your prompt can name them: {list}. These pictures are not the first frame; clips of 3 or 5 seconds.', { list: parts.join(', ') }) : '');
@@ -4436,7 +4611,7 @@ async function api(path, method = 'GET', body = null) {
     // carefully written ("That's the model this build renders with.") and
     // throwing a bare status turned every one of them into "…: 400".
     let msg = '', code = '', body = null;
-    try { const b = (await r.json()) || {}; body = b; msg = b.error || ''; code = b.code || ''; } catch (e) {}
+    try { const b = (await r.json()) || {}; body = b; msg = h3RefsResponseError(b) || ''; code = b.code || ''; } catch (e) {}
     const err = new Error(msg || `${path}: ${r.status}`);
     // A refusal the SERVER wrote (EST-10) — callers tell it apart from an
     // unreachable panel by these, and act on `code` (pack_missing -> Models).
@@ -4618,13 +4793,45 @@ function renderDeepVerifyStatus(deep) {
   }
 }
 
+const INTEGRITY_DISMISSED_LS_KEY = 'phos_integrity_dismissed_v1';
+
+function _integritySignature(bad) {
+  return (bad || [])
+    .map(b => [b.repo || '', b.file || '', b.reason || '', b.codec ? '1' : '0', b.placement ? '1' : '0'].join('|'))
+    .sort()
+    .join('\n');
+}
+
+function dismissIntegrityBanner(sig) {
+  const el = document.getElementById('integrityBanner');
+  const key = sig || (el && el.dataset && el.dataset.sig) || '';
+  if (key) {
+    try { localStorage.setItem(INTEGRITY_DISMISSED_LS_KEY, key); } catch (_) {}
+  }
+  if (el) el.remove();
+}
+
 // 2026-06-04: model-integrity banner. The backend flags corrupt/partial weight
 // files (a garbage-decode "mosaic" cause) in /status.model_integrity; surface a
 // one-click Repair so users self-heal instead of staring at broken renders.
 function renderIntegrityBanner(integ) {
   const bad = (integ && !integ.ok) ? (integ.bad || []) : [];
   let el = document.getElementById('integrityBanner');
-  if (!bad.length) { if (el) el.remove(); return; }
+  if (!bad.length) {
+    if (el) el.remove();
+    try { localStorage.removeItem(INTEGRITY_DISMISSED_LS_KEY); } catch (_) {}
+    return;
+  }
+  const sig = _integritySignature(bad);
+  let dismissedSig = '';
+  try { dismissedSig = localStorage.getItem(INTEGRITY_DISMISSED_LS_KEY) || ''; } catch (_) {}
+  if (dismissedSig && dismissedSig === sig) {
+    if (el) el.remove();
+    return;
+  }
+  // #2767: Skip DOM rewrite when the same issue set is already rendered so
+  // status polling does not collapse an open <details class="h3-diag">.
+  if (el && el.dataset && el.dataset.sig === sig) return;
   if (!el) {
     el = document.createElement('div');
     el.id = 'integrityBanner';
@@ -4633,6 +4840,7 @@ function renderIntegrityBanner(integ) {
       + 'align-items:center;gap:12px;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.45)';
     document.body.appendChild(el);
   }
+  el.dataset.sig = sig;
   // Repair (re-download) only makes sense for weight files — codec-audit rows
   // are excluded from the button list; their cure is Update / reinstall.
   const repos = [...new Set(bad.filter(b => !b.codec).map(b => b.repo))];
@@ -4668,7 +4876,7 @@ function renderIntegrityBanner(integ) {
     + '<span style="margin-left:auto;display:flex;gap:8px">'
     + repos.map(k => '<button class="btn btn-primary" onclick="repairModel(\'' + escapeHtml(k)
         + '\')">Repair ' + escapeHtml(k.toUpperCase()) + ' (re-download)</button>').join('')
-    + '<button class="btn" onclick="this.closest(\'#integrityBanner\').remove()">Dismiss</button>'
+    + '<button class="btn" onclick="dismissIntegrityBanner()">Dismiss</button>'
     + '</span>';
 }
 
@@ -4726,8 +4934,12 @@ function engineEnvBannerModel(st) {
              sub: CAUSE_TEXT[st.cause] || '', button: T('queue.setup_try_again', 'Try again'),
              details: _redactLocalPaths(rep.error || '') || T('queue.setup_unknown_error', 'unknown error'), pinokio };
   }
+  const causeSub = CAUSE_TEXT[st.cause] || '';
+  const neededSub = st.cause === 'python_missing'
+    ? causeSub
+    : (causeSub ? causeSub + ' ' : '') + T('queue.setup_needed_sub', 'A few minutes. Your models stay.');
   return { state: 'needed', title: T('queue.setup_needed', 'Phosphene needs to finish setting up before it can make videos.'),
-           sub: (CAUSE_TEXT[st.cause] ? CAUSE_TEXT[st.cause] + ' ' : '') + T('queue.setup_needed_sub', 'A few minutes. Your models stay.'),
+           sub: neededSub,
            button: T('queue.setup_finish', 'Finish setup'), pinokio };
 }
 function engineEnvBannerHtml(m) {
@@ -4966,22 +5178,66 @@ function nowCardFailureActions(last, info) {
       `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>` +
       `<span>${T('queue.setup_finish', 'Finish setup')}</span></button>` + dismiss;
   }
-  // 29 Nov 2026: Hailuo H3 refused because other apps held the memory (16 GB
-  // Macs: about half of those who tried H3). Not a dead end any more: Make it
-  // smaller re-queues the first smaller shape the Studio found to fit what is
-  // free now (job.h3_smaller), Try anyway starts it regardless (the person's call).
+  // 29 Nov 2026 + 14 Dec 2026: Hailuo H3 refused for low memory. Turn refusal
+  // into one-click choices: "Make it with LTX-2.5 now" (when LTX-2.5 is ready),
+  // "Try a 3 s H3 draft" (when not already draft_3s), plus Make it smaller / Try anyway / Retry.
   if (last && last.refused_reason === 'memory_low' && (last.params || {}).engine === 'h3') {
     const sm = last.h3_smaller && last.h3_smaller.h3_tier ? last.h3_smaller : null;
-    return (sm
-        ? `<button type="button" class="now-card-retry" data-action="retry-h3-smaller" data-tier="${escapeHtml(sm.h3_tier)}" ` +
-          `title="${escapeHtml(T('queue.h3_smaller_title', 'Make it again at a smaller size that fits the memory free now') + ': ' + (sm.label || ''))}">` +
-          `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>` +
-          `<span>${T('queue.h3_make_smaller', 'Make it smaller')}</span></button>`
-        : '') +
-      `<button type="button" class="now-card-retry" data-action="retry-anyway" ` +
+    const mode = String((last.params || {}).mode || 't2v');
+    const canSwitchMode = (mode === 't2v' || mode === 'i2v') && !(last.params || {}).h3_refs;
+    const ltxReady = !!(typeof LAST_STATUS !== 'undefined' && LAST_STATUS && LAST_STATUS.base_available);
+    const showLtx = canSwitchMode && ltxReady;
+    const curTier = String((last.params || {}).h3_tier || '');
+    const showDraft3s = canSwitchMode && curTier !== 'draft_3s';
+    const jobKey = String(last.id || '');
+    if (jobKey && _h3MemChoicesShownJob !== jobKey) {
+      _h3MemChoicesShownJob = jobKey;
+      try {
+        if (showLtx && typeof _uiEvent === 'function') _uiEvent('refusal_choice', {kind: 'h3_memory_low_ltx', action: 'shown', model: 'ltx'});
+        if (showDraft3s && typeof _uiEvent === 'function') _uiEvent('refusal_choice', {kind: 'h3_memory_low_draft3s', action: 'shown', model: 'h3'});
+      } catch (_) {}
+    }
+    const ltxBtn = showLtx
+      ? `<button type="button" class="now-card-retry" data-action="retry-with-ltx" ` +
+        `title="${escapeHtml(T('queue.h3_ltx_now_title', 'Render this same prompt on LTX-2.5 right now (fits smaller memory)'))}">` +
+        `<svg class="ph" aria-hidden="true"><use href="#ph-play-fill"/></svg>` +
+        `<span>${T('queue.h3_make_with_ltx', 'Make it with LTX-2.5 now')}</span></button>`
+      : '';
+    const draft3Btn = showDraft3s
+      ? `<button type="button" class="now-card-retry" data-action="retry-h3-draft3s" data-tier="draft_3s" ` +
+        `title="${escapeHtml(T('queue.h3_draft3s_title', 'Try a shorter 3-second Hailuo H3 draft that needs less memory'))}">` +
+        `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>` +
+        `<span>${T('queue.h3_try_draft3s', 'Try a 3 s H3 draft')}</span></button>`
+      : '';
+    const smallerBtn = (sm && sm.h3_tier !== 'draft_3s')
+      ? `<button type="button" class="now-card-retry" data-action="retry-h3-smaller" data-tier="${escapeHtml(sm.h3_tier)}" ` +
+        `title="${escapeHtml(T('queue.h3_smaller_title', 'Make it again at a smaller size that fits the memory free now') + ': ' + (sm.label || ''))}">` +
+        `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>` +
+        `<span>${T('queue.h3_make_smaller', 'Make it smaller')}</span></button>`
+      : '';
+    return ltxBtn + draft3Btn + smallerBtn +
+      (last.h3_requires_fit ? '' : `<button type="button" class="now-card-retry" data-action="retry-anyway" ` +
       `title="${escapeHtml(T('queue.h3_try_anyway_title', 'Start it now. macOS may make room by compressing memory; it can be slower, and stops if the Mac runs out.'))}">` +
-      (sm ? '' : `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>`) +
-      `<span>${T('queue.h3_try_anyway', 'Try anyway')}</span></button>` +
+      ((ltxBtn || draft3Btn || smallerBtn) ? '' : `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>`) +
+      `<span>${T('queue.h3_try_anyway', 'Try anyway')}</span></button>`) +
+      `<button type="button" class="now-card-retry" data-action="retry" ` +
+      `title="${escapeHtml(T('queue.retry_after_quitting', 'Retry after quitting some apps'))}">` +
+      `<span>${T('queue.retry', 'Retry')}</span></button>` + dismiss;
+  }
+  if (last && last.refused_reason === 'image_ram') {
+    const pick = (typeof _imgStudioBestFitOption === 'function') ? _imgStudioBestFitOption() : null;
+    const fitVal = (pick && pick.value) ? pick.value : 'auto';
+    const fitLabel = (pick && pick.label) ? pick.label : T('queue.engine_auto', 'Auto');
+    const fitSlug = fitVal.startsWith('z_image') ? 'z_image' : fitVal.startsWith('flux3') ? 'flux3' : 'flux2';
+    const jobKey = String(last.id || '');
+    if (jobKey && _imgRamChoicesShownJob !== jobKey) {
+      _imgRamChoicesShownJob = jobKey;
+      try { if (typeof _uiEvent === 'function') _uiEvent('refusal_choice', {kind: 'image_ram_switch', action: 'shown', model: fitSlug}); } catch (_) {}
+    }
+    return `<button type="button" class="now-card-retry" data-action="retry-image-fit" data-engine="${escapeHtml(fitVal)}" data-model="${escapeHtml(fitSlug)}" ` +
+      `title="${escapeHtml(T('queue.image_fit_retry_title', 'Render this same picture on an engine that fits this Mac'))}">` +
+      `<svg class="ph" aria-hidden="true"><use href="#ph-play-fill"/></svg>` +
+      `<span>${escapeHtml(T('queue.image_make_with_fit', 'Make it with {name} now', {name: fitLabel}))}</span></button>` +
       `<button type="button" class="now-card-retry" data-action="retry" ` +
       `title="${escapeHtml(T('queue.retry_after_quitting', 'Retry after quitting some apps'))}">` +
       `<span>${T('queue.retry', 'Retry')}</span></button>` + dismiss;
@@ -5024,7 +5280,11 @@ function nowCardFailureActions(last, info) {
               `<svg class="ph" aria-hidden="true"><use href="#ph-arrow-clockwise"/></svg>` +
               `<span>${T('queue.retry', 'Retry')}</span></button>`) + dismiss;
 }
-function friendlyJobError(raw, engine) {
+function friendlyJobError(raw, engine, refsRefusal) {
+  if (refsRefusal) {
+    const remedy = h3RefsRefusalText(refsRefusal);
+    if (remedy) return {friendly: remedy, hint: '', smaller: false};
+  }
   raw = raw || 'unknown error';
   if (/Picture stalled;|mflux.*stalled: no output for/i.test(raw)) {
     return { friendly: T('queue.picture_stall_help', 'The picture engine stopped responding for 30 minutes, so Phosphene stopped it. Press Generate again; if a download was running it continues where the finished files left off. If it happens again, restart Phosphene.'), hint: '', smaller: false, details: raw };
@@ -5888,7 +6148,7 @@ async function poll() {
     if (prog) {
       pct = Math.min(99, Math.max(0, prog.pct ?? 0));
       elapsed = prog.elapsed_sec ?? elapsedFallback;
-      phaseLabel = prog.phase_label || 'Working';
+      phaseLabel = s.current.memory_wait && !document.getElementById('memoryNow')?.hidden ? '' : prog.phase_label || 'Working';
       if (prog.remaining_sec != null && prog.remaining_sec > 0) {
         timing = `<strong>${fmtMin(elapsed)}</strong> in · ~${fmtMin(prog.remaining_sec)} left`;
       } else if (prog.eta_sec) {
@@ -5991,7 +6251,7 @@ async function poll() {
       // event back. Tell the user how to recover instead of leaving them
       // with the engine wording.
       const { friendly, hint, smaller, details, action, docsAnchor, splitSec } = friendlyJobError(last.error || 'unknown error',
-        last.params && last.params.engine);
+        last.params && last.params.engine, last.h3_refs_refusal);
       nowCard.querySelector('.ttl').innerHTML =
         `<span style="color: var(--danger, #f85149)"><svg class="ph" aria-hidden="true" style="margin-right:4px;vertical-align:-2px"><use href="#ph-warning-fill"/></svg>${escapeHtml(friendly)}</span>`;
       // SYS-07: `details` (crashlog / bug-report ask) goes behind a <details>
@@ -6134,7 +6394,9 @@ async function poll() {
       const h3Tag = (j.params.engine === 'h3' && typeof h3JobSpeedLabel === 'function')
         ? h3JobSpeedLabel(j.params) : '';
       const params = voicesJobLabel(j.params.mode) || (j.params.engine === 'music'
-        ? `YuE2 · ${j.params.music_quality} · max ${j.params.music_max_seconds}s`
+        ? j.params.music_engine === 'ace_music'
+          ? `ACE Music · ${j.params.music_quality === 'best' ? T('ace.best', 'Best') : T('ace.standard', 'Standard')} · ${j.params.music_max_seconds}s`
+          : `YuE2 · ${j.params.music_quality} · max ${j.params.music_max_seconds}s`
         : (j.params.mode === 'image')
         ? `image · ${j.params.aspect || '?'} · n=${j.params.n || '?'}`
         : (j.params.mode === 'upscale')
@@ -6220,7 +6482,7 @@ async function poll() {
   // here would abort the whole poll (outputs, version, banners). Guard, never
   // return, exactly like the queue memo above.
   const hSig = filterPhotos + '|' + filtered.slice(0, 20)
-    .map(j => j.id + '|' + j.status + '|' + (j.output_path || '') + '|' + (j.warning || '')).join(';');
+    .map(j => j.id + '|' + j.status + '|' + (j.output_path || '') + '|' + (j.warning || '') + '|' + (j.pro_hint ? (j.pro_hint.lane || '1') : '')).join(';');
   if (window._lastHistorySig !== hSig) {
   window._lastHistorySig = hSig;
   if (!filtered.length) {
@@ -6274,7 +6536,7 @@ async function poll() {
         path: j.output_path, prompt: _displayPromptFor(j.params.prompt)
       }));
       return `
-      <li class="${j.status}" data-photo="1">
+      <li class="${j.status}" data-photo="1" data-job-id="${escapeHtml(j.id)}">
         <span class="badge">photo</span>
         <span class="ttl photo-ttl" title="${titleAttr}">
           <img class="photo-thumb" src="${thumbSrc}" alt=""
@@ -6308,13 +6570,13 @@ async function poll() {
         + sbEngineChip((j.params || {}).engine || 'ltx') + `</span>`
       : '';
     return `
-    <li class="${j.status}">
+    <li class="${j.status}" data-job-id="${escapeHtml(j.id)}">
       <span class="badge">${j.status}</span>
       <span class="ttl" title="${titleAttr}">${titleHtml}</span>
       ${hsbBadge}
       <span class="params">${fmtMin(j.elapsed_sec)} · ${j.finished_at ? j.finished_at.slice(11) : ''}</span>
       <span>${actionHtml}</span>
-    </li>${proHintRow(j)}`;
+    </li>`;
   }).join('');
   }
 
@@ -6397,6 +6659,7 @@ async function poll() {
   // a completed job can therefore hand off from its last preview frame to the
   // newly-listed mp4 in this same poll without rebuilding the queue DOM.
   renderLiveStage(s, livePreviewData);
+  proHintSyncNow(s);
   // (The old "Hidden (N)" pill that lived here was retired with the
   // Visible/Hidden segmented control — the carousel-head comment above
   // documents the removal. Setting textContent on the missing element
@@ -6508,15 +6771,24 @@ function applyFirstRunCard(s) {
   // A clip already queued or rendering (Generate pressed on the prefilled
   // idea, or anything else) is the first clip on its way: no second offer.
   const busy = !!s.current || (s.queue || []).length > 0;
-  const show = !!s.base_available && !(dismissed || everFinished || hasOutputs || busy);
+  const hasLtx = !!s.base_available;
+  const hasH3 = !!(s.h3 && s.h3.available && s.h3.capable !== false);
+  const pic = (s.first_picture && s.first_picture.ready) ? s.first_picture : null;
+  const anyReady = hasLtx || hasH3 || !!pic;
+  const show = anyReady && !(dismissed || everFinished || hasOutputs || busy);
   card.style.display = show ? '' : 'none';
   if (!show) return;
-  const etaEl = document.getElementById('firstRunEta');
-  if (etaEl && !etaEl.textContent) {
-    const eta = _firstRunEta();
-    if (eta) etaEl.textContent = T('queue.first_clip_eta', ', in about {v}', {v: String(eta).replace(/^~\s*/, '')});
+  const picOnly = !!pic && !hasLtx && !hasH3;
+  const kind = picOnly ? 'picture' : (hasLtx ? 'ltx' : 'h3');
+  _applyFirstRunCardMode(card, s, kind, pic);
+  if (kind !== 'picture') {
+    const etaEl = document.getElementById('firstRunEta');
+    if (etaEl && !etaEl.textContent) {
+      const eta = _firstRunEta();
+      if (eta) etaEl.textContent = T('queue.first_clip_eta', ', in about {v}', {v: String(eta).replace(/^~\s*/, '')});
+    }
+    _firstRunPrefillPrompt();
   }
-  _firstRunPrefillPrompt();
   // `shown` once the card has really been on screen for two polls' worth of
   // time (the Mac app hides it within a moment when its own card covers the
   // first clip; that flash is not a showing). Once per install, server-side.
@@ -6525,7 +6797,90 @@ function applyFirstRunCard(s) {
   else if (!_firstRunShownSent && now - _firstRunSeenAt >= 2000) {
     _firstRunShownSent = true;
     _firstClipEvent('shown');
+    try { _uiEvent('first_start_card', {card: kind === 'picture' ? 'first_picture' : 'first_clip', action: 'shown', model: kind === 'picture' ? (pic.model || 'flux3') : kind}); } catch (e) {}
   }
+}
+function _applyFirstRunCardMode(card, s, kind, pic) {
+  if (!card || card.classList.contains('is-ready')) return;
+  if (!card.dataset) card.dataset = {};
+  const prev = card.dataset.kind || 'ltx';
+  const dlVideo = !!((s.download && s.download.active) || (s.h3 && s.h3.installing));
+  const stateKey = kind + ':' + (dlVideo ? 'dl' : 'idle') + ':' + ((pic && pic.engine) || '');
+  if (card.dataset.modeKey === stateKey) return;
+  card.dataset.kind = kind;
+  card.dataset.modeKey = stateKey;
+  const ttl = card.querySelector('.ttl');
+  const sub = card.querySelector('.sub');
+  const idea = document.getElementById('firstRunIdea');
+  const go = document.getElementById('firstRunGo');
+  if (kind === 'picture') {
+    const picPrompt = T('queue.first_picture_prompt', 'A warm sunlit pottery studio overlooking a quiet misty bay at morning, handcrafted ceramic bowls on a weathered oak table, soft natural window light');
+    if (ttl) {
+      if (!ttl.dataset.videoTitle) ttl.dataset.videoTitle = ttl.textContent || '';
+      ttl.textContent = dlVideo
+        ? T('queue.first_picture_dl_title', 'Make your first picture now while video keeps downloading')
+        : T('queue.make_first_picture', 'Make your first picture');
+    }
+    if (sub) {
+      if (!sub.dataset.videoHtml) sub.dataset.videoHtml = sub.innerHTML || '';
+      sub.textContent = dlVideo
+        ? T('queue.first_picture_video_dl', 'Make your first picture right here on this Mac while video keeps downloading in the background.')
+        : T('queue.first_picture_sub', 'One click and it is made right here on this Mac.');
+    }
+    if (idea) {
+      if (!idea.dataset.videoPrompt) idea.dataset.videoPrompt = idea.dataset.firstRunPrompt || '';
+      if (!idea.dataset.videoLabel) idea.dataset.videoLabel = idea.textContent || '';
+      idea.dataset.firstRunPrompt = picPrompt;
+      idea.textContent = T('queue.first_picture_idea', 'A sunlit pottery studio overlooking a misty bay at morning');
+    }
+    if (go) {
+      if (!go.dataset.videoText) go.dataset.videoText = go.textContent || '';
+      go.textContent = T('queue.first_picture_btn', 'Make this picture');
+      go.dataset.picEngine = (pic && pic.engine) || 'auto';
+      go.dataset.picModel = (pic && pic.model) || 'flux3';
+    }
+  } else if (prev === 'picture' || kind === 'h3' || (BOOT.first_clip && BOOT.first_clip.duration === 3)) {
+    const fc = BOOT.first_clip || {};
+    if (ttl && ttl.dataset.videoTitle) ttl.textContent = ttl.dataset.videoTitle;
+    if (sub) {
+      if (!sub.dataset.videoHtml) sub.dataset.videoHtml = sub.innerHTML || '';
+      if (kind === 'ltx' && fc.duration === 3) {
+        sub.textContent = T('queue.first_clip_3s_sub', 'One click for a 3-second Quick clip right on this Mac, with sound.');
+      } else if (sub.dataset.videoHtml) {
+        sub.innerHTML = sub.dataset.videoHtml;
+      }
+    }
+    if (idea && idea.dataset.videoPrompt) {
+      idea.dataset.firstRunPrompt = idea.dataset.videoPrompt;
+      if (idea.dataset.videoLabel) idea.textContent = idea.dataset.videoLabel;
+    }
+    if (go) {
+      if (go.dataset.videoText) go.textContent = go.dataset.videoText;
+      delete go.dataset.picEngine;
+      delete go.dataset.picModel;
+    }
+  }
+}
+async function startFirstPictureFromCard(prompt, engine, source = 'first_picture') {
+  try {
+    if (typeof workflowSwitch === 'function') workflowSwitch('studio');
+    const eng = document.getElementById('imgStudioEngine');
+    if (eng && engine) {
+      const opt = Array.from(eng.options).find(o => o.value === engine && !o.disabled);
+      if (opt) eng.value = opt.value;
+    }
+    const pEl = document.getElementById('imgStudioPrompt');
+    if (pEl && prompt) {
+      pEl.value = prompt;
+      try { pEl.dispatchEvent(new Event('input', {bubbles: true})); } catch (e) {}
+    }
+    const nEl = document.getElementById('imgStudioN');
+    if (nEl) nEl.value = '1';
+    if (typeof imgStudioUpdateValidity === 'function') imgStudioUpdateValidity();
+    if (typeof imgStudioGenerate === 'function') {
+      await imgStudioGenerate({source});
+    }
+  } catch (_) {}
 }
 
 // 18 Nov 2026 (first clip): while the starter card shows, the prompt box holds
@@ -6573,16 +6928,51 @@ let _firstRunHiddenByUser = false;
 let _doneAtFirstPoll = null;
 function _firstClipReady(s) {
   const card = document.getElementById('firstRunCard');
-  if (card && card.classList.contains('is-ready')) return true;
+  const videoReady = !!(s.base_available || (s.h3 && s.h3.available && s.h3.capable !== false));
+  const drawPicReady = (outPath, vReady) => {
+    card.dataset.readyKind = 'picture';
+    card.dataset.readyPath = outPath || '';
+    card.dataset.videoReady = vReady ? '1' : '0';
+    const animBtn = vReady && outPath
+      ? `<button type="button" class="first-run-go" onclick="animateFirstPictureReady('${escapeHtml(outPath)}')">${T('queue.animate_this_picture', 'Animate this picture')}</button>`
+      : '';
+    const waitLine = !vReady
+      ? `<div class="sub">${T('queue.first_picture_video_waiting', 'Video keeps downloading. Once ready, you can animate this picture in one click.')}</div>`
+      : '';
+    card.innerHTML = `<button type="button" class="first-run-dismiss" title="${TA('queue.hide_this_card', 'Hide this card')}" aria-label="${TA('queue.hide_this_card', 'Hide this card')}"
+        onclick="closeFirstClipReady()"><svg class="ph" aria-hidden="true"><use href="#ph-x-bold"/></svg></button>
+      <div class="ttl">${T('queue.your_first_picture_is_ready', 'Your first picture is ready')}</div>
+      <div class="sub">${T('queue.first_picture_ready_sub', 'Made right here on this Mac and saved in your gallery.')}</div>
+      ${waitLine}
+      <div class="first-run-ready-actions">
+        ${animBtn}
+        <button type="button" onclick="closeFirstClipReady(true)">${T('queue.write_my_own', 'Write my own')}</button>
+      </div>`;
+  };
+  if (card && card.classList.contains('is-ready')) {
+    if (card.dataset.readyKind === 'picture') {
+      const want = videoReady ? '1' : '0';
+      if (card.dataset.videoReady !== want) {
+        drawPicReady(card.dataset.readyPath || '', videoReady);
+      }
+    }
+    return true;
+  }
   if (!card) return false;
   const done = (s.history || []).filter(j => j && j.status === 'done');
   // Renders already done when this page first polled are not this session's
   // first video (BOOT.first_run can lag a render made with analytics off).
   if (_doneAtFirstPoll === null) { _doneAtFirstPoll = new Set(done.map(j => j.id)); return false; }
   const job = _firstClipJobId ? done.find(j => j.id === _firstClipJobId)
-    : done.find(j => !_doneAtFirstPoll.has(j.id) && j.params && j.params.mode !== 'image');
+    : done.find(j => !_doneAtFirstPoll.has(j.id));
   if (!job) return false;
   card.classList.add('is-ready');
+  const isImage = !!(job.params && job.params.mode === 'image');
+  if (isImage) {
+    drawPicReady(job.output_path || '', videoReady);
+    return true;
+  }
+  card.dataset.readyKind = 'video';
   card.innerHTML = `<button type="button" class="first-run-dismiss" title="${TA('queue.hide_this_card', 'Hide this card')}" aria-label="${TA('queue.hide_this_card', 'Hide this card')}"
       onclick="closeFirstClipReady()"><svg class="ph" aria-hidden="true"><use href="#ph-x-bold"/></svg></button>
     <div class="ttl">${T('queue.your_first_video_is_ready', 'Your first video is ready')}</div>
@@ -6592,12 +6982,21 @@ function _firstClipReady(s) {
     </div>`;
   return true;
 }
+function animateFirstPictureReady(path) {
+  closeFirstClipReady(false);
+  if (path && typeof animateFromPhoto === 'function') {
+    animateFromPhoto({path, prompt: ''});
+    return;
+  }
+  if (typeof workflowSwitch === 'function') workflowSwitch('manual');
+  if (typeof setMode === 'function') setMode('i2v');
+}
 // Hailuo H3 next (owner, 6 Dec 2026: "push people to use more H3"). A Mac under 48 GB downloads LTX-2.5 first
 // and Hailuo H3 after it (model_fit.json fast_first), so the first video is usually an LTX-2.5 clip. The ready
 // card then points at Hailuo H3: one button when it is ready, one line while it is still downloading. Redrawn
 // each poll (only this part), so "still downloading" turns into the button the moment it lands.
 function _renderH3Next(card, s) {
-  if (!card || !card.classList.contains('is-ready')) return;
+  if (!card || !card.classList.contains('is-ready') || card.dataset.readyKind === 'picture') return;
   const h3 = (s && s.h3) || (typeof H3 !== 'undefined' ? H3 : {}) || {};
   let box = card.querySelector('.first-run-h3next');
   const onLtx = typeof currentEngine === 'function' && currentEngine() === 'ltx';
@@ -6666,7 +7065,13 @@ function _maybeH3ReadyNudge(s) {
 function closeFirstClipReady(focusPrompt) {
   _firstClipJobId = '';
   const card = document.getElementById('firstRunCard');
-  if (card) { card.classList.remove('is-ready'); card.style.display = 'none'; }
+  if (card) {
+    card.classList.remove('is-ready');
+    card.style.display = 'none';
+    delete card.dataset.readyKind;
+    delete card.dataset.readyPath;
+    delete card.dataset.videoReady;
+  }
   BOOT.first_run = false;
   if (focusPrompt) {
     const p = document.getElementById('prompt');
@@ -6712,23 +7117,40 @@ async function useFirstRunPrompt() {
   const text = _firstRunIdeaText();
   if (!text || _firstRunPressed) return;
   _firstRunPressed = true;
+  const card = document.getElementById('firstRunCard');
   const go = document.getElementById('firstRunGo');
   if (go) go.disabled = true;
-  _firstClipEvent('pressed');
-  const fc = BOOT.first_clip || {quality: 'balanced', fast: false};
-  try { setMode('t2v'); } catch (e) {}
-  // setMode re-applies the person's saved engine; the starter is an LTX clip
-  // whatever the header was left on (persist:false keeps their choice).
-  try { if (currentEngine() !== 'ltx') setEngine('ltx', {persist: false}); } catch (e) {}
-  try { setQuality(fc.quality); } catch (e) {}
-  const dur = document.getElementById('duration');
-  if (dur && String(dur.value) !== '5') {
-    dur.value = '5';
-    try { dur.dispatchEvent(new Event('input', {bubbles: true})); } catch (e) {}
+  if (card && card.dataset.kind === 'picture') {
+    const picEngine = (go && go.dataset.picEngine) || 'auto';
+    const picModel = (go && go.dataset.picModel) || 'flux3';
+    try { _uiEvent('first_start_card', {card: 'first_picture', action: 'pressed', model: picModel}); } catch (e) {}
+    _firstRunHiddenByUser = true;
+    dismissFirstRunCard();
+    await startFirstPictureFromCard(text, picEngine, 'first_picture');
+    return;
   }
-  if (fc.fast) {
-    const fast = document.querySelector('[data-sched-preset="fast"]');
-    if (fast && !fast.classList.contains('active')) fast.click();
+  _firstClipEvent('pressed');
+  const wantH3 = !!(card && card.dataset.kind === 'h3');
+  try { _uiEvent('first_start_card', {card: 'first_clip', action: 'pressed', model: wantH3 ? 'h3' : 'ltx'}); } catch (e) {}
+  const fc = BOOT.first_clip || {quality: 'balanced', fast: false, duration: 5};
+  try { setMode('t2v'); } catch (e) {}
+  if (wantH3) {
+    try { if (currentEngine() !== 'h3') setEngine('h3', {persist: false}); } catch (e) {}
+  } else {
+    // setMode re-applies the person's saved engine; the starter is an LTX clip
+    // whatever the header was left on (persist:false keeps their choice).
+    try { if (currentEngine() !== 'ltx') setEngine('ltx', {persist: false}); } catch (e) {}
+    try { setQuality(fc.quality); } catch (e) {}
+    const wantDur = String(fc.duration || 5);
+    const dur = document.getElementById('duration');
+    if (dur && String(dur.value) !== wantDur) {
+      dur.value = wantDur;
+      try { dur.dispatchEvent(new Event('input', {bubbles: true})); } catch (e) {}
+    }
+    if (fc.fast) {
+      const fast = document.querySelector('[data-sched-preset="fast"]');
+      if (fast && !fast.classList.contains('active')) fast.click();
+    }
   }
   const p = document.getElementById('prompt');
   if (p) p.value = text;
@@ -7019,7 +7441,7 @@ async function retryJob(jobId, opts) {
           && _videoModelOfferDownloadModal(data.error, { downloading: !!data.downloading })) {
         return;
       }
-      alert(T('queue.retry_failed', 'Retry failed: ') + (data.error || ('HTTP ' + r.status)));
+      alert(T('queue.retry_failed', 'Retry failed: ') + (h3RefsResponseError(data) || ('HTTP ' + r.status)));
       return;
     }
     // Force one immediate poll so the queue badge updates without the
@@ -7295,7 +7717,7 @@ function _fmtRenderTime(s) {
 function _songCardName(o) {
   const m = o && o.music;
   if (!m) return escapeHtml(o.name);
-  const title = m.title || o.name.replace(/\.wav$/i, '').replace(/^music_\d{8}_\d{6}_/, '').replace(/_/g, ' ');
+  const title = m.title || o.name.replace(/\.wav$/i, '').replace(/^music_(?:ace_)?\d{8}_\d{6}_/, '').replace(/_/g, ' ');
   const chip = m.variation ? ({take: 'take', sound: 're-roll', restyle: 'restyle'}[m.variation] || m.variation)
              : m.cover ? 'cover' : '';
   return `${escapeHtml(title)}${chip ? ` <span class="song-badge">${chip}</span>` : ''}`;
@@ -7748,6 +8170,7 @@ function stageMayAutoSelectOutput() {
 // layouts scroll, so the variable is removed there and the CSS fallback holds.
 // `test_outputs_layout_geometry.py` measures all of this in a real browser.
 const PLAYER_MIN_H = 180;          // below this the player is a postage stamp
+const STAGE_PLAYER_H_SCALE = 0.92; // ~8% off stage player max height for lower overlay
 // A song shows a hero, not a picture: a 180 px cover in 32 px of padding with
 // the title and a Play button beside it. It has no shape of its own, so its
 // surface keeps the column's width and gets a HEIGHT: never under what the
@@ -7832,10 +8255,11 @@ function _fitStagePlayerNow() {
   if (stage.style.getPropertyValue('--outputs-min-h') !== reserve + 'px') {
     stage.style.setProperty('--outputs-min-h', reserve + 'px');
   }
-  let cap = Math.max(PLAYER_MIN_H, Math.floor(avail - chrome - row));
+  const rawCap = Math.floor(avail - chrome - row);
+  let cap = Math.max(PLAYER_MIN_H, Math.floor(rawCap * STAGE_PLAYER_H_SCALE));
   if (surface.hasAttribute('data-song')) {
     const natural = Math.floor(surface.parentElement.clientWidth * 9 / 16);
-    cap = Math.min(natural, Math.max(SONG_HERO_MIN_H, cap));
+    cap = Math.min(natural, Math.max(SONG_HERO_MIN_H, rawCap));
   }
   setVar(cap + 'px');
   // A player scaled well inside its column has room beside it: the action
@@ -7843,8 +8267,11 @@ function _fitStagePlayerNow() {
   // crowding the picture.
   requestAnimationFrame(() => {
     const free = stage.clientWidth - surface.offsetWidth;
-    if (free >= PLAYER_SIDE_ACTIONS_MIN * 2) surface.setAttribute('data-fit', 'narrow');
-    else surface.removeAttribute('data-fit');
+    if (free >= PLAYER_SIDE_ACTIONS_MIN * 2 && surface.offsetHeight >= 310) {
+      surface.setAttribute('data-fit', 'narrow');
+    } else {
+      surface.removeAttribute('data-fit');
+    }
     fitPlayerActions();
   });
 }
@@ -7922,6 +8349,7 @@ function selectOutput(path, options) {
   const o = findOutputByPath(path);
   verticalHintUpdate(o);
   speedupQuietUpdate(o);
+  if (typeof proHintSyncNow === 'function') proHintSyncNow();
   const _pathStr = String(path || '');
   const isPhoto = o ? (outputKind(o) === 'image') : /\.(png|jpe?g|webp)$/i.test(_pathStr);
   const isAudio = o ? (outputKind(o) === 'audio') : /\.(wav|mp3|m4a|flac|ogg)$/i.test(_pathStr);
@@ -8548,6 +8976,10 @@ function lbSwipeDir(dx, dy) {
   }, { passive: true });
 })();
 
+function aceCreditLink() {
+  return `<a class="ace-credit" href="https://acemusic.ai" target="_blank" rel="noopener">${escapeHtml(T('ace.name', 'ACE Music'))}</a>`;
+}
+
 function openExpandLightbox() {
   if (!activePath) return;
   const o = findOutputByPath(activePath);
@@ -8569,7 +9001,9 @@ function openExpandLightbox() {
   // Build the media element fresh each time so the previous selection's
   // <video> stops decoding immediately.
   stage.innerHTML = isAudio
-    ? `<div class="expand-audio"><span class="expand-audio-note" aria-hidden="true">♪</span><audio class="train-voice-audio" src="${escapeHtml(o.url)}" controls autoplay></audio></div>`
+    ? `<div class="expand-audio"><span class="expand-audio-note" aria-hidden="true">♪</span>
+         ${o.music?.music_engine === 'ace_music' ? aceCreditLink() : ''}
+         <audio class="train-voice-audio" src="${escapeHtml(o.url)}" controls autoplay></audio></div>`
     : isPhoto
     ? `<img src="${o.url}" alt="${escapeHtml(o.name)}">`
     : `<video src="${o.url}" autoplay playsinline></video>`;
@@ -9838,7 +10272,7 @@ function requestClearQueue() {
     const n = Number((d && d.cleared) || 0);
     const token = d && d.undo_token;
     if (!n) return;
-    const el = phosToast(`Cleared ${n} queued render${n === 1 ? '' : 's'} (the running one continues)`,
+    let el = phosToast(`Cleared ${n} queued render${n === 1 ? '' : 's'} (the running one continues)`,
       { kind: 'success', duration: 8000 });
     if (!el || !token) return;
     const a = document.createElement('a');
@@ -9851,9 +10285,18 @@ function requestClearQueue() {
           body: JSON.stringify({ token }),
         });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
-        const restored = (typeof d.restored === 'number') ? d.restored : n;
-        phosToast(`Restored ${restored} render${restored === 1 ? '' : 's'}`, { kind: 'success' });
+        const pending = d.refused || [];
+        if ((!r.ok || !d.ok) && !pending.length) throw new Error(h3RefsResponseError(d) || ('HTTP ' + r.status));
+        const restored = (typeof d.restored === 'number') ? d.restored : (d.ok ? n : 0);
+        if (restored) phosToast(`Restored ${restored} render${restored === 1 ? '' : 's'}`, { kind: 'success' });
+        if (pending.length) {
+          const message = [...new Set(pending.map(h3RefsResponseError))].join(' ');
+          el = phosToast(message, { kind: 'warning', duration: d.retry_ms || 7000 });
+          if (el && d.retry_ms > 0) {
+            a.textContent = T('queue.retry', 'Retry');
+            el.appendChild(a);
+          }
+        }
       } catch (e) {
         phosToast(T('queue.could_not_restore_the_queue', 'Could not restore the queue: ') + (e.message || e), { kind: 'danger', duration: 7000 });
       }
@@ -10260,9 +10703,14 @@ async function loadParams(recipe) {
     if (p.quality === '1080p' && p.width && p.height) {
       setAspect(Number(p.height) > Number(p.width) ? 'vertical' : 'landscape');
     } else if (p.quality !== 'quick' && p.width && p.height) {
-      for (const [k, a] of Object.entries(ASPECTS)) {
-        if ((a.w === p.width && a.h === p.height) ||
-            (a.h === p.width && a.w === p.height)) { setAspect(k); break; }
+      if (typeof BOOT !== 'undefined' && BOOT.ltx?.picker_sizes && p.engine !== 'h3'
+          && ['balanced', 'standard'].includes(p.quality)) {
+        setAspect(ltxSavedAspect(p));
+      } else {
+        for (const [k, a] of Object.entries(ASPECTS)) {
+          if ((a.w === p.width && a.h === p.height) ||
+              (a.h === p.width && a.w === p.height)) { setAspect(k); break; }
+        }
       }
     }
     // Now load explicit dims — overrides whatever the preset/aspect set,
@@ -10270,6 +10718,7 @@ async function loadParams(recipe) {
     if (p.quality !== '1080p') {
       if (p.width) document.getElementById('width').value = p.width;
       if (p.height) document.getElementById('height').value = p.height;
+      if (p.width && typeof rememberLtxPickerSize === 'function') rememberLtxPickerSize(p);
     }
   }
   if (p.accel) setAccel(p.accel);
@@ -10618,6 +11067,9 @@ async function loadParams(recipe) {
       try { setH3Speed(h3SpeedOfParams(p)); } catch (e) {}
       if (_isH3720p) { try { setH3Speed('fast'); } catch (e) {} }
     }
+    if (typeof setH3FlexTurboFastest === 'function') {
+      try { setH3FlexTurboFastest(Boolean(p.h3_flex_turbo_fastest || p.h3_profile === 'hp4')); } catch (e) {}
+    }
     // 4.20: Clean up sound and Face to keep come back with the clip; a sidecar
     // without a reference clears a stale pick (never render another person).
     if (typeof setH3CleanSound === 'function'
@@ -10637,7 +11089,7 @@ async function loadParams(recipe) {
       // Params reproduces the same sampler instead of quietly switching it.
       // A References clip ran its own short sampler: never pin that count onto Best.
       const _refsClip = p.h3_refs === true;
-      const _isHp = (p.h3_profile === 'hp1' || p.h3_profile === 'hp2' || p.h3_profile === 'hp3');
+      const _isHp = (p.h3_profile === 'hp1' || p.h3_profile === 'hp2' || p.h3_profile === 'hp3' || p.h3_profile === 'hp4');
       const _fullBestOnV13Cell = !_refsClip && !p.h3_v13 && !_isHp && p.h3_fast_hd !== true && h3SpeedOfParams(p) === 'best'
         && p.h3_quality === 'high' && (p.mode === 't2v' || p.mode === 'i2v')
         && Number(p.steps || 0) > 0 && typeof h3V13State === 'function' && h3V13State().available;
@@ -10830,8 +11282,14 @@ function renderOutputInfoBody(path, data) {
       [T('queue.length', 'Length'), _humanDuration(data.audio_seconds)],
       [T('queue.ended_naturally', 'Ended naturally'), data.ended_naturally == null ? T('queue.unknown', 'Unknown') : data.ended_naturally ? T('queue.yes', 'Yes') : T('queue.no_max_length_reached', 'No — max length reached')],
       [T('queue.score_abc', 'Score (ABC)'), data.score_abc || 'No score']];
+    if (data.music_engine === 'ace_music') {
+      fields.pop();
+      if (data.stop_reason === 'context') fields[fields.length - 1][1] = aceWarning();
+    }
     return fields.map(([label, value]) => `<div class="oi-section"><h3 class="oi-section-title">${label}</h3><div class="oi-prompt music-info-text">${escapeHtml(String(value == null ? '—' : value))}</div></div>`).join('')
-      + '<p class="hint">Generated with YuE2 by Multimodal Art Projection · MLX port by vanch007</p>';
+      + (data.music_engine === 'ace_music'
+        ? aceCreditLink()
+        : '<p class="hint">Generated with YuE2 by Multimodal Art Projection · MLX port by vanch007</p>');
   }
   if (data && data.schema === 'phosphene/library/image@1') {
     const imgW = data.actual_width || data.width;
@@ -11277,7 +11735,7 @@ async function updateQueuedJob() {
   try { r = await (await fetch('/queue/update', { method: 'POST', body: new URLSearchParams(fd) })).json(); }
   catch (e) { r = { ok: false, error: String(e) }; }
   if (!r || !r.ok) {
-    phosToast((r && r.error) || 'Could not update the job.', { kind: 'danger', duration: 7000 });
+    phosToast(h3RefsResponseError(r) || 'Could not update the job.', { kind: 'danger', duration: 7000 });
     return;
   }
   phosToast(T('queue.queued_job_updated', 'Queued job updated.'), { kind: 'success' });
@@ -11296,6 +11754,7 @@ document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.onclick = () 
   document.querySelectorAll('.tab-content').forEach(t => t.classList.toggle('show', t.id === 'tab-'+b.dataset.tab));
   // A tab clicked on the folded line opens the pane on that tab.
   if (document.body.classList.contains('bp-folded')) bpSetFolded(false, true);
+  if (typeof proHintSyncNow === 'function') proHintSyncNow();
 });
 
 // ====== The queue dock (owner, 22 Nov 2026, feedback 3) ======
@@ -11311,6 +11770,7 @@ function bpSetFolded(folded, byHand) {
   const btn = document.getElementById('bpFoldBtn');
   if (btn) btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
   if (byHand) { BP.hand = folded ? 'folded' : 'open'; BP.openedAt = 0; }
+  if (typeof proHintSyncNow === 'function') proHintSyncNow();
 }
 function bpToggleFold() { bpSetFolded(!document.body.classList.contains('bp-folded'), true); }
 function bpDockSync(s) {
@@ -11708,6 +12168,13 @@ function _prepareAndValidateVideoForm(fd, opts) {
   const eng = String(fd.get('engine') || 'ltx');
   const modeNow = String(fd.get('mode') || (typeof currentMode !== 'undefined' ? currentMode : '') || 't2v');
 
+  if (eng === 'ltx' && ['t2v', 'i2v', 'i2v_clean_audio'].includes(modeNow)) {
+    const preset = document.getElementById('width')?.dataset?.ltxPickerSize;
+    if (preset && preset === fd.get('width') + 'x' + fd.get('height')) {
+      fd.set('ltx_canvas_preset', fd.get('aspect') || 'landscape');
+    }
+  }
+
   if (!opts.skipAvoidWarn
       && (fd.get('negative_prompt') || '').toString().trim()
       && typeof avoidIsIgnored === 'function' && avoidIsIgnored()
@@ -11733,7 +12200,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
   }
   // H62: References switched on before its model is downloaded — refuse up front
   // and offer the one-click download instead of queueing a job that fails later.
-  if (typeof h3RefsSubmitBlock === 'function' && h3RefsSubmitBlock(fd)) return;
+  if (typeof h3RefsSubmitBlock === 'function' && h3RefsSubmitBlock(fd)) return false;
 
   if (fd.get('mode') === 'ingredients' && !ingredientsServed()) {
     alert(T('queue.ingredients_needs_the_ltx_2_2', 'Ingredients needs the LTX-2.3 generation — its reference adapter ')
@@ -11789,7 +12256,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
       sayWarn(T('queue.h3_refs_lora_conflict', 'References runs on its own sampler and cannot use LoRAs — un-pick the LoRA(s), or switch References off.'));
       return false;
     }
-    const flexPicked = String(fd.get('h3_flex') || '0') === '1' || String(fd.get('h3_flex_turbo') || '0') === '1';
+    const flexPicked = String(fd.get('h3_flex') || '0') === '1' || String(fd.get('h3_flex_turbo') || '0') === '1' || String(fd.get('h3_flex_turbo_fastest') || '0') === '1';
     if (flexPicked) {
       sayWarn(T('queue.h3_refs_flex_conflict', 'References runs on its own sampler and cannot use H3 Flex — switch to Hailuo H3, or turn References off.'));
       return false;
@@ -11822,7 +12289,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
     if (userLora && maxStack <= 1) {
       const turboOn = String(fd.get('h3_turbo') || '0') === '1';
       const tristepOn = String(fd.get('h3_tristep') || '0') === '1';
-      const flexOn = String(fd.get('h3_flex') || '0') === '1' || String(fd.get('h3_flex_turbo') || '0') === '1';
+      const flexOn = String(fd.get('h3_flex') || '0') === '1' || String(fd.get('h3_flex_turbo') || '0') === '1' || String(fd.get('h3_flex_turbo_fastest') || '0') === '1';
       if (tristepOn) {
         sayWarn(T('queue.h3_fast_lora_conflict', "Fast (3-step) and your LoRA both need H3's single adapter slot — switch Speed to 'Best' in Shot setup, or un-pick the LoRA."));
         return false;
@@ -11982,6 +12449,7 @@ function _prepareAndValidateVideoForm(fd, opts) {
         fd.set('h3_turbo', '0');
         fd.set('h3_flex', '0');
         fd.set('h3_flex_turbo', '0');
+        fd.set('h3_flex_turbo_fastest', '0');
         fd.set('h3_steps', 'auto');
       }
     }
@@ -11995,6 +12463,8 @@ function _prepareAndValidateVideoForm(fd, opts) {
   return true;
 }
 
+// #2773: JS handles all form validation so hidden /32 width/height fields in collapsed <details> never silently block Generate.
+{ const _gf = document.getElementById('genForm'); if (_gf) _gf.noValidate = true; }
 document.getElementById('genForm').addEventListener('submit', async e => {
   e.preventDefault();
   const fd = new FormData(e.target);
@@ -12014,8 +12484,17 @@ document.getElementById('genForm').addEventListener('submit', async e => {
   const genBtn = document.getElementById('genBtn');
   const reenable = () => { if (genBtn) genBtn.disabled = false; };
 
-  if (!_prepareAndValidateVideoForm(fd, { skipAvoidWarn: true })) {
+  if (genBtn) genBtn.disabled = false;
+  try {
+    if (!_prepareAndValidateVideoForm(fd, { skipAvoidWarn: true })) {
+      reenable();
+      return;
+    }
+  } catch (valErr) {
     reenable();
+    const msg = (valErr && valErr.message) ? valErr.message : String(valErr || T('queue.not_queued', 'Not queued'));
+    if (typeof phosToast === 'function') phosToast(msg, { kind: 'danger', duration: 0 });
+    else alert(msg);
     return;
   }
 
@@ -12159,12 +12638,21 @@ document.getElementById('genForm').addEventListener('submit', async e => {
 // that would take the rest of boot down with it.
 const DRAFT_LS_KEY = 'phos_video_draft_v1';
 
+function ltxSavedAspect(p) {
+  const w = Number(p.width), h = Number(p.height);
+  if (w === h) return 'square';
+  if (h > w && Math.abs(w / h - 0.8) < 0.02) return 'portrait_4_5';
+  return h > w ? 'vertical' : 'landscape';
+}
+
 function _draftSnapshot() {
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };
   return {
     v: 1,
     mode: val('mode'),
     quality: val('quality'),
+    aspect: val('aspect'),
+    pickerPreset: document.getElementById('width')?.dataset?.ltxPickerSize === val('width') + 'x' + val('height'),
     prompt: val('prompt'),
     negative_prompt: val('negative_prompt'),
     seed: val('seed'),
@@ -12245,7 +12733,11 @@ function restoreDraftOnBoot() {
       if (snap.quality === '1080p' && snap.width && snap.height && typeof setAspect === 'function') {
         setAspect(Number(snap.height) > Number(snap.width) ? 'vertical' : 'landscape');
       } else if (snap.quality !== '1080p') {
+        if (typeof setAspect === 'function' && (snap.aspect || (snap.width && snap.height))) {
+          setAspect(snap.aspect || ltxSavedAspect(snap));
+        }
         setVal('width', snap.width); setVal('height', snap.height);
+        if (snap.width && typeof rememberLtxPickerSize === 'function') rememberLtxPickerSize(snap);
       }
     }
     setVal('frames', snap.frames); setVal('duration', snap.duration);
@@ -12296,6 +12788,18 @@ function clearDraftForm() {
 function draftAutosaveInstall() {
   const form = document.getElementById('genForm');
   if (!form) return;
+  if (typeof BOOT !== 'undefined' && BOOT.ltx?.picker_sizes) {
+    const onControl = e => {
+      if (e.target.id === 'width' || e.target.id === 'height') {
+        delete document.getElementById('width').dataset.ltxPickerSize;
+      }
+      refreshLtxPickerSizes();
+    };
+    form.addEventListener('input', onControl);
+    form.addEventListener('change', onControl);
+    // Several pill controls and adapter buttons update hidden fields on click.
+    form.addEventListener('click', () => queueMicrotask(refreshLtxPickerSizes));
+  }
   form.addEventListener('input', _draftSaveDebounced);
   form.addEventListener('change', _draftSaveDebounced);
   // Catches mode/quality/LoRA changes made by clicking a pill rather than
@@ -12320,7 +12824,7 @@ Object.assign(globalThis, {
   ltxFinishSetTier, ltxFinishActive, _syncFinishAffordance,
   ltxFinishTargets, ltxFinishTierKey, ltxFinishFieldsFromSidecar, ltxTierByKeyExact,
   currentEngine, _syncEngineForMode, openH3InstallCard, closeH3InstallCard,
-  enhancePrompt, enhanceLoraNote, applyAspect, applyQuality, updateDerived, updateDerivedForClampedMode, keyframePriceFor,
+  rememberLtxPickerSize, refreshLtxPickerSizes, enhancePrompt, enhanceLoraNote, applyAspect, applyQuality, updateDerived, updateDerivedForClampedMode, keyframePriceFor,
   _aspectDims, refreshPickerCropOverlays, refreshExtendClampNote, _setCropFocus, _cropFocusFromParams,
   pickerSetImage, pickerUploadFile, pickerWire, refreshUploadsStrip,
   refreshIngredientRecent, ingredientPickerWire, fmtMin, snippet,
@@ -12328,6 +12832,7 @@ Object.assign(globalThis, {
   applyFirstRunCard, dismissFirstRunCard, hideFirstRunCardByUser, closeFirstClipReady, useFirstRunPrompt, armFirstRunPrefillTag, scrollToShotSetup,
   friendlyJobError, poll, applyPackIncompleteGate, setRecentFilter,
   avoidIsIgnored, updateAvoidIgnoredState,
+  dismissIntegrityBanner, _integritySignature,
   retryJob, renderCarousel, findOutputByPath, stageMayAutoSelectOutput,
   setStageAspect, clearStageAspect, fitStagePlayer, initStagePlayerFit,
   selectOutput, openExpandLightbox, closeExpandLightbox, phosToast,
@@ -12484,23 +12989,376 @@ function studioMotionInit() {
 Object.assign(globalThis, {studioMotionInit, studioProgress, viewerVideo, viewerBarMute});
 
 
-// Pro at the right moment (5.0.7, rebuilt around Fast draft in 5.0.20): the server puts `pro_hint`
-// on a finished FREE clip only when Pro's Fast draft would have served it and a measured ratio exists
-// for this Mac's class (a few times a week at most, never twice in one run). One quiet line under the
-// finished row, never a pop-up; it stays while the next render runs.
+// Post-render Pro speed-up line: the server attaches `pro_hint` to a finished Free job only when
+// Pro has a measured ratio for that exact lane, shape, and Mac RAM class and Pro could actually
+// run it here. Shown in ONE place at a time: under the matching clip on the stage (with the two
+// comparison bars) when that clip is on stage, or in the tight Recent row (text only) when Recent
+// is open; dropped immediately when another render takes over, the stage is empty, or Pro becomes
+// active. `shown` fires only after the tab is visible and IntersectionObserver reports ratio >= 0.5
+// continuously for 1 s.
 const _proHintShown = new Set();
-function proHintRow(j) {
+const _proHintDismissedLocal = new Set();
+const _proHintTimers = new Map();
+const _proHintRatios = new WeakMap();
+let _proHintObserver = null;
+let _proHintObservedEl = null;
+let _proHintVisHooked = false;
+
+function proHintFmtTime(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const s = Math.max(1, Math.round(n));
+  if (s < 60) return s + ' s';
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return r === 0 ? (m + ' min') : (m + ' min ' + r + ' s');
+}
+
+function proHintFmtSaved(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const raw = Math.max(1, n);
+  const wholeS = Math.max(1, Math.round(raw));
+  let mins = 0;
+  let remS = 0;
+  if (wholeS < 60) {
+    remS = wholeS;
+  } else if (wholeS < 600) {
+    const snapped = Math.round(raw / 30) * 30;
+    mins = Math.floor(snapped / 60);
+    remS = snapped % 60;
+    if (mins >= 10) remS = 0;
+  } else {
+    mins = Math.max(10, Math.round(raw / 60));
+  }
+  if (mins === 0) {
+    return TP('queue.pro_hint_saved_sec', remS, { one: '{count} second', other: '{count} seconds' });
+  }
+  if (remS) {
+    return TP('queue.pro_hint_saved_min_half', mins, {
+      one: '{count} minute 30 seconds',
+      other: '{count} minutes 30 seconds',
+    });
+  }
+  return TP('queue.pro_hint_saved_min', mins, { one: '{count} minute', other: '{count} minutes' });
+}
+
+function proHintRow(j, tag) {
   const h = j && j.status === 'done' && j.pro_hint;
   if (!h || !h.text) return '';
-  if (!_proHintShown.has(j.id)) { _proHintShown.add(j.id); proHintPost(j.id, 'shown'); }
+  const elTag = tag === 'div' ? 'div' : 'li';
+  const isStage = elTag === 'div';
+  const cls = isStage ? 'pro-hint-bar' : 'pro-hint-row';
   const id = escapeHtml(JSON.stringify(j.id));
+  const lane = String(h.lane || '').trim();
+  const utmContent = lane ? ('pro-hint-' + lane.replace(/_/g, '-')) : 'pro-hint';
+  const door = lane ? ('pro_hint.' + lane) : 'pro_hint';
+  const plan = 'monthly';
   const href = typeof sitePricingUrl === 'function'
-    ? sitePricingUrl({ kind: 'buy', campaign: 'get-pro', content: 'fast-draft-line', door: 'fast_draft_line' })
-    : (typeof siteLink === 'function' ? siteLink('/pricing/#plans', 'get-pro', 'fast-draft-line', null, 'fast_draft_line') : '/pricing/#plans');
-  return `<li class="pro-hint-row" data-pro-hint="${escapeHtml(j.id)}"><span class="pro-tag is-lead">Pro</span><span class="pro-hint-text">${escapeHtml(h.text)}</span>`
-    + `<a class="pro-hint-see" href="${escapeHtml(href)}" data-utm-campaign="get-pro" data-utm-content="fast-draft-line" data-pro-door="fast_draft_line" target="_blank" rel="noopener" onclick='proHintSee(${id})'>${T('queue.see_pro', 'See Pro')}</a>`
-    + `<button type="button" class="pro-hint-x" aria-label="${TA('queue.hide_this', 'Hide this')}" title="${TA('queue.hide_this', 'Hide this')}" onclick='proHintDismiss(${id})'>×</button></li>`;
+    ? sitePricingUrl({ kind: 'buy', plan, campaign: 'get-pro', content: utmContent, door })
+    : (typeof siteLink === 'function'
+      ? siteLink('/pricing/?plan=monthly#plans', 'get-pro', utmContent, null, door)
+      : '/pricing/?plan=monthly#plans');
+  const laneAttr = lane ? ` data-pro-lane="${escapeHtml(lane)}"` : '';
+  const freeSec = Number(h.free_sec != null ? h.free_sec : (j.elapsed_sec || 0));
+  const proSec = Number(h.pro_sec || 0);
+  const hasTimes = Number.isFinite(freeSec) && Number.isFinite(proSec) && freeSec > proSec && proSec > 0;
+  const freeLbl = hasTimes ? proHintFmtTime(freeSec) : '';
+  const proLbl = hasTimes ? proHintFmtTime(proSec) : '';
+  const pct = hasTimes ? Math.max(6, Math.min(98, Math.round((proSec / freeSec) * 100))) : 0;
+  const perkNote = (isStage && h.perk_note)
+    ? `<div class="pro-hint-note">${escapeHtml(h.perk_note)}</div>`
+    : '';
+  let bodyHtml;
+  if (isStage) {
+    const raceHtml = hasTimes
+      ? `<div class="pro-hint-race">`
+        + `<span class="pro-hint-who">${escapeHtml(T('queue.pro_hint_free', 'Free'))}</span>`
+        + `<span class="pro-hint-track"><span class="pro-hint-fill" style="width:100%"></span></span>`
+        + `<span class="pro-hint-time">${escapeHtml(freeLbl)}</span>`
+        + `<span class="pro-hint-who">Pro</span>`
+        + `<span class="pro-hint-track"><span class="pro-hint-fill is-pro" style="width:${pct}%"></span></span>`
+        + `<span class="pro-hint-time is-pro">${escapeHtml(T('queue.pro_hint_about', 'about {pro}', { pro: proLbl }))}</span>`
+        + `</div>`
+      : '';
+    const subRow = (raceHtml || perkNote) ? `<div class="pro-hint-race-row">${raceHtml}${perkNote}</div>` : '';
+    bodyHtml = `<div class="pro-hint-body"><div class="pro-hint-head">${escapeHtml(h.text)}</div>${subRow}</div>`;
+  } else {
+    const subHtml = hasTimes
+      ? `<div class="pro-hint-sub">${escapeHtml(T('queue.pro_hint_row_sub', 'About {pro} on this Mac, instead of {free}.', { pro: proLbl, free: freeLbl }))}</div>`
+      : '';
+    bodyHtml = `<div class="pro-hint-body"><div class="pro-hint-head">${escapeHtml(h.text)}</div>${subHtml}</div>`;
+  }
+  return `<${elTag} class="${cls}" data-pro-hint="${escapeHtml(j.id)}"${laneAttr}><span class="pro-tag is-lead">Pro</span>${bodyHtml}`
+    + `<a class="pro-hint-see" href="${escapeHtml(href)}" data-plan="${plan}" data-utm-campaign="get-pro" data-utm-content="${escapeHtml(utmContent)}" data-pro-where="pro_hint" data-pro-door="${escapeHtml(door)}"${laneAttr} target="_blank" rel="noopener" onclick='proHintSee(${id})'>${T('queue.see_pro', 'See Pro')}</a>`
+    + `<button type="button" class="pro-hint-x" aria-label="${TA('queue.hide_this', 'Hide this')}" title="${TA('queue.hide_this', 'Hide this')}" onclick='proHintDismiss(${id})'>×</button></${elTag}>`;
 }
+
+function _proHintIsPro(s) {
+  if (s && (s.pro_active === true || s.edition === 'pro')) return true;
+  if (typeof proIsOn === 'function' && proIsOn()) return true;
+  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.pro) return true;
+  if (typeof phEdition === 'function' && phEdition() === 'pro') return true;
+  return false;
+}
+
+function _proHintStageJobMatch(job) {
+  const path = (typeof activePath === 'string') ? activePath : '';
+  if (!job || !path) return false;
+  const wrap = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('playerWrap') : null;
+  if (wrap && wrap.classList) {
+    if (wrap.classList.contains('empty') || wrap.classList.contains('live-stage')) return false;
+  }
+  if (typeof window !== 'undefined' && window._liveStageOwnsPlayer) return false;
+  if (job.output_path && job.output_path === path) return true;
+  const cands = job.params && Array.isArray(job.params.candidate_paths) ? job.params.candidate_paths : [];
+  if (cands.includes(path)) return true;
+  if (typeof findOutputByPath === 'function') {
+    const o = findOutputByPath(path);
+    if (o && o.job_id && o.job_id === job.id) return true;
+  }
+  return false;
+}
+
+function _proHintRecentOpen() {
+  if (typeof document === 'undefined' || !document.getElementById) return false;
+  if (document.body && document.body.classList && document.body.classList.contains('bp-folded')) return false;
+  const tab = document.getElementById('tab-recent');
+  return !!(tab && tab.classList && tab.classList.contains('show'));
+}
+
+function proHintResolveTarget(s) {
+  if (!s || _proHintIsPro(s)) return { place: 'none', job: null };
+  const hist = Array.isArray(s.history) ? s.history : [];
+  const latest = hist[0];
+  const showingFail = !!(latest && (latest.status === 'failed' || latest.status === 'cancelled') && !(s.running && s.current));
+  if (showingFail) return { place: 'none', job: null };
+  // Only the newest finished job may show a hint: a later render drops any older hint.
+  const latestDone = hist.find(j => j && j.status === 'done');
+  if (!latestDone || !latestDone.pro_hint || !latestDone.pro_hint.text || _proHintDismissedLocal.has(latestDone.id)) {
+    return { place: 'none', job: null };
+  }
+  if (_proHintRecentOpen()) {
+    const hl = document.getElementById('historyList');
+    if (hl && hl.querySelector && hl.querySelector(`li[data-job-id="${CSS.escape ? CSS.escape(latestDone.id) : latestDone.id}"]`)) {
+      return { place: 'queue', job: latestDone };
+    }
+  }
+  if (_proHintStageJobMatch(latestDone)) {
+    return { place: 'stage', job: latestDone };
+  }
+  return { place: 'none', job: null };
+}
+
+function _proHintClearQueueRows() {
+  const hl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('historyList') : null;
+  if (hl && hl.querySelectorAll) {
+    hl.querySelectorAll('li.pro-hint-row[data-pro-hint]').forEach(el => el.remove());
+  }
+}
+
+function proHintSyncNow(s) {
+  if (s) window._lastProHintStatus = s;
+  const st = s || window._lastProHintStatus || null;
+  const slot = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('nowProHint') : null;
+  const pane = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('bottomPane') : null;
+  const target = proHintResolveTarget(st);
+  const hit = target.job;
+  const sig = hit
+    ? (target.place + '|' + hit.id + '|' + (hit.pro_hint.lane || '') + '|' + (hit.pro_hint.pro_sec || '') + '|' + hit.pro_hint.text)
+    : 'none';
+
+  // Ensure queue row is never duplicated when stage owns it, and stage is cleared when queue owns it.
+  if (sig !== window._lastNowProHintSig || (target.place === 'queue' && hit && document.querySelectorAll && !document.querySelectorAll('#historyList li.pro-hint-row[data-pro-hint]').length)) {
+    window._lastNowProHintSig = sig;
+    if (target.place === 'stage' && hit && slot) {
+      _proHintClearQueueRows();
+      slot.innerHTML = proHintRow(hit, 'div');
+      slot.hidden = false;
+    } else if (target.place === 'queue' && hit) {
+      if (slot) { slot.innerHTML = ''; slot.hidden = true; }
+      _proHintClearQueueRows();
+      const hl = document.getElementById('historyList');
+      const anchor = hl && hl.querySelector && hl.querySelector(`li[data-job-id="${CSS.escape ? CSS.escape(hit.id) : hit.id}"]`);
+      if (anchor && typeof anchor.insertAdjacentHTML === 'function') {
+        anchor.insertAdjacentHTML('afterend', proHintRow(hit, 'li'));
+      }
+    } else {
+      _proHintClearQueueRows();
+      if (slot) { slot.innerHTML = ''; slot.hidden = true; }
+    }
+  }
+  if (pane && slot) pane.classList.toggle('has-pro-hint', !slot.hidden);
+  proHintCheckVisible();
+}
+
+function _proHintIsFullscreen() {
+  if (typeof document === 'undefined') return false;
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function _proHintSyncFullscreen() {
+  if (typeof document === 'undefined' || !document.querySelector) return;
+  const surface = document.querySelector('.stage-pane > .player-surface');
+  if (surface && surface.classList) {
+    surface.classList.toggle('is-pro-hint-fs', _proHintIsFullscreen());
+  }
+}
+
+function _proHintIsTabVisible() {
+  if (typeof document === 'undefined') return false;
+  if (document.visibilityState !== undefined) return document.visibilityState === 'visible';
+  return true;
+}
+
+function _proHintElVisible(el) {
+  if (!el || el.hidden) return false;
+  if (el.isConnected === false) return false;
+  if (_proHintIsFullscreen()) return false;
+  if (el.closest && el.closest('[hidden]')) return false;
+  const tab = el.closest && el.closest('.tab-content');
+  if (tab) {
+    if (!tab.classList.contains('show')) return false;
+    if (document.body && document.body.classList.contains('bp-folded')) return false;
+  }
+  const slot = el.closest && el.closest('.pro-hint-slot');
+  if (slot && typeof getComputedStyle === 'function') {
+    const op = parseFloat(getComputedStyle(slot).opacity);
+    if (Number.isFinite(op) && op <= 0.01) return false;
+  }
+  if (typeof el.getClientRects === 'function') {
+    const rects = el.getClientRects();
+    if (!rects || rects.length === 0) return false;
+  }
+  return true;
+}
+
+function _proHintCancelDwell(jobId) {
+  if (jobId) {
+    const tid = _proHintTimers.get(jobId);
+    if (tid) { clearTimeout(tid); _proHintTimers.delete(jobId); }
+    return;
+  }
+  _proHintTimers.forEach(tid => clearTimeout(tid));
+  _proHintTimers.clear();
+}
+
+function _proHintStartDwell(el, jobId) {
+  if (!el || !jobId || _proHintShown.has(jobId) || _proHintTimers.has(jobId)) return;
+  if (!_proHintIsTabVisible() || !_proHintElVisible(el)) return;
+  const tid = setTimeout(() => {
+    _proHintTimers.delete(jobId);
+    if (_proHintShown.has(jobId)) return;
+    if (!_proHintIsTabVisible() || !_proHintElVisible(el)) return;
+    const ratio = _proHintRatios.has(el) ? _proHintRatios.get(el) : 0;
+    if (ratio < 0.5) return;
+    _proHintShown.add(jobId);
+    proHintPost(jobId, 'shown');
+  }, 1000);
+  _proHintTimers.set(jobId, tid);
+}
+
+function _proHintEnsureVisibilityListener() {
+  if (_proHintVisHooked || typeof document === 'undefined' || !document.addEventListener) return;
+  _proHintVisHooked = true;
+  const recheck = () => {
+    _proHintSyncFullscreen();
+    if (!_proHintIsTabVisible() || _proHintIsFullscreen()) {
+      _proHintCancelDwell();
+    } else if (_proHintObservedEl) {
+      const jobId = _proHintObservedEl.dataset && _proHintObservedEl.dataset.proHint;
+      const ratio = _proHintRatios.has(_proHintObservedEl) ? _proHintRatios.get(_proHintObservedEl) : 0;
+      if (jobId && ratio >= 0.5 && _proHintElVisible(_proHintObservedEl)) {
+        _proHintStartDwell(_proHintObservedEl, jobId);
+      }
+    }
+  };
+  document.addEventListener('visibilitychange', recheck);
+  document.addEventListener('fullscreenchange', recheck);
+  document.addEventListener('webkitfullscreenchange', recheck);
+  const surface = document.querySelector && document.querySelector('.stage-pane > .player-surface');
+  if (surface && surface.addEventListener) {
+    surface.addEventListener('mouseover', ev => {
+      const t = ev && ev.target;
+      if (t && (t.tagName === 'VIDEO' || t.tagName === 'IMG') && t.closest && t.closest('#playerWrap')) {
+        surface.classList.add('is-pro-hint-hover');
+      }
+    });
+    surface.addEventListener('mouseleave', () => {
+      surface.classList.remove('is-pro-hint-hover');
+      if (_proHintObservedEl) proHintCheckVisible();
+    });
+  }
+}
+
+function _proHintEnsureObserver() {
+  if (_proHintObserver || typeof IntersectionObserver !== 'function') return _proHintObserver;
+  _proHintObserver = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      const el = entry.target;
+      const jobId = el && el.dataset && el.dataset.proHint;
+      const ratio = entry.isIntersecting ? Number(entry.intersectionRatio || 0) : 0;
+      _proHintRatios.set(el, ratio);
+      if (jobId && ratio >= 0.5 && _proHintIsTabVisible() && _proHintElVisible(el)) {
+        _proHintStartDwell(el, jobId);
+      } else if (jobId) {
+        _proHintCancelDwell(jobId);
+      }
+    });
+  }, { threshold: [0, 0.5, 1] });
+  return _proHintObserver;
+}
+
+function proHintCheckVisible() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  _proHintEnsureVisibilityListener();
+  const els = Array.from(document.querySelectorAll('[data-pro-hint]'));
+  const el = els.length ? els[0] : null;
+  if (_proHintObservedEl && _proHintObservedEl !== el) {
+    const oldId = _proHintObservedEl.dataset && _proHintObservedEl.dataset.proHint;
+    if (oldId) _proHintCancelDwell(oldId);
+    if (_proHintObserver && typeof _proHintObserver.unobserve === 'function') {
+      try { _proHintObserver.unobserve(_proHintObservedEl); } catch (_) {}
+    }
+    _proHintObservedEl = null;
+  }
+  if (!el) {
+    _proHintCancelDwell();
+    return;
+  }
+  const jobId = el.dataset && el.dataset.proHint;
+  if (!jobId || _proHintShown.has(jobId)) return;
+  const obs = _proHintEnsureObserver();
+  if (obs) {
+    if (_proHintObservedEl !== el) {
+      _proHintObservedEl = el;
+      obs.observe(el);
+    }
+    const prevRatio = _proHintRatios.has(el) ? _proHintRatios.get(el) : 0;
+    if (prevRatio >= 0.5 && _proHintIsTabVisible() && _proHintElVisible(el)) {
+      _proHintStartDwell(el, jobId);
+    }
+    return;
+  }
+  // Fallback when IntersectionObserver is unavailable (compute viewport overlap ratio).
+  if (typeof el.getBoundingClientRect === 'function' && typeof window !== 'undefined') {
+    const r = el.getBoundingClientRect();
+    const vh = window.innerHeight || 0;
+    const vw = window.innerWidth || 0;
+    const visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+    const visW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+    const area = (r.width || 0) * (r.height || 0);
+    const ratio = area > 0 ? ((visH * visW) / area) : 0;
+    _proHintRatios.set(el, ratio);
+    _proHintObservedEl = el;
+    if (ratio >= 0.5 && _proHintIsTabVisible() && _proHintElVisible(el)) {
+      _proHintStartDwell(el, jobId);
+    } else {
+      _proHintCancelDwell(jobId);
+    }
+  }
+}
+
 function proHintPost(job, action) {
   try {
     fetch('/pro-hint', {method: 'POST', body: new URLSearchParams({job, action}), keepalive: true}).catch(() => {});
@@ -12508,8 +13366,18 @@ function proHintPost(job, action) {
 }
 function proHintSee(job) { proHintPost(job, 'opened'); }
 function proHintDismiss(job) {
+  _proHintDismissedLocal.add(job);
+  _proHintCancelDwell(job);
   proHintPost(job, 'dismissed');
-  document.querySelectorAll('.pro-hint-row').forEach(el => { if (el.dataset.proHint === job) el.remove(); });
+  document.querySelectorAll('[data-pro-hint]').forEach(el => { if (el.dataset.proHint === job) el.remove(); });
+  const slot = document.getElementById('nowProHint');
+  if (slot && !slot.children.length) {
+    slot.hidden = true;
+    const pane = document.getElementById('bottomPane');
+    if (pane) pane.classList.remove('has-pro-hint');
+  }
+  _proHintObservedEl = null;
+  window._lastNowProHintSig = '';
 }
 
 // A picture job on the starter model that is not on this Mac: say so, with
@@ -12605,9 +13473,9 @@ function _videoModelOfferDownloadModal(bodyText, opts) {
   });
 }
 
-Object.assign(globalThis, {proHintSee, proHintDismiss});
+Object.assign(globalThis, {proHintSee, proHintDismiss, proHintCheckVisible, proHintSyncNow, proHintFmtTime, proHintFmtSaved});
 Object.assign(globalThis, {h3AppInstallStart, h3AppInstallStop, h3AppInstallRender, _h3SizeGb});
-Object.assign(globalThis, {_h3RefsUpdate, _h3RefsRestore, h3RefsGet, h3RefsChanged, _h3RefsEtaMin,
+Object.assign(globalThis, {h3RefsResponseError, _h3RefsUpdate, _h3RefsRestore, h3RefsGet, h3RefsChanged, _h3RefsEtaMin,
   _h3RefsFocusGet, _h3RefsOfferDownloadModal, h3RefsSubmitBlock,
   _videoModelOfferDownloadModal, _imageModelOfferDownloadModal, _h3TextEncoderOfferModal});
 
@@ -12966,7 +13834,7 @@ function revoiceWeakText(weak) {
     one: 'Line {lines} may look out of sync: {why}.',
     other: 'Lines {lines} may look out of sync: {why}.'}, {lines, why});
 }
-Object.assign(globalThis, { picturesPickedChars, _h3RefsOn });
+Object.assign(globalThis, { picturesPickedChars, picturesSingleRefsChanged, _h3RefsOn });
 // Feedback 6: the recent-clips picker, and two helpers the keyframe grid (boot.js) uses.
 Object.assign(globalThis, { clipPickRenderAll, clipPickMarkAll, clipPickChoose, clipPickUpload, clipPickVideos, _thumbUrl, deleteUpload });
 
@@ -13009,4 +13877,38 @@ function _maybeAutoSelectH3(s, next) {
   }
   return settled === 'h3';
 }
-Object.assign(globalThis, { _savedVideoEngine, _h3CanServeCurrentMode, _preferredAvailableEngine, _maybeAutoSelectH3 });
+Object.assign(globalThis, { _savedVideoEngine, _h3CanServeCurrentMode, _preferredAvailableEngine, _maybeAutoSelectH3, startFirstPictureFromCard, animateFirstPictureReady });
+
+function h3RefsRefusalText(data) {
+  if (!data) return '';
+  const min = data.min_ram_gb;
+  if (data.reason === 'reader') return T('queue.h3_refs_reader', 'For References, choose {compact} or {full} in Models.',
+    {compact: T('models.h3_opt_q4', 'Compact'), full: T('models.h3_opt_full', 'Full quality')});
+  if (data.reason === 'gap') return T('queue.h3_refs_gap', 'Move Picture 3 to Picture 2 and update the prompt.');
+  if (data.reason === 'ram') return T('queue.h3_refs_too_small', 'References needs a Mac with {min} GB of memory or more; this Mac has {ram} GB. Face to keep above works on this Mac.', {min, ram: data.ram_gb});
+  return '';
+}
+
+function h3RefsResponseError(data) {
+  return (data?.code?.startsWith('h3_refs_') && h3RefsRefusalText(data)) || data?.error;
+}
+
+function h3RefsWarn(message) {
+  if (typeof phosToast === 'function') phosToast(message, { kind: 'warn', duration: 6000 });
+  else alert(message);
+}
+
+function _pxSyncSingleRefs(slots, refs) {
+  const singleRow = document.getElementById('pxSingleRefsRow');
+  if (singleRow) {
+    document.getElementById('pxSingleRefsLabel').textContent = T('engines.references', 'References');
+    singleRow.hidden = !_pxSingleRefsAllowed(slots);
+    document.getElementById('pxSingleRefs').checked = !singleRow.hidden && refs;
+    // Coming back from Image can leave the same paths in the fields with the switch cleared.
+    const sw = document.getElementById('h3_refs');
+    if (!PX.writing && !singleRow.hidden && sw.checked !== refs) {
+      sw.checked = refs;
+      _h3RefsUpdate();
+    }
+  }
+}

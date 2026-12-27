@@ -34,7 +34,13 @@ to the path it replaces (proven by the low-memory build's own renders).
    streaming memory instead of a resident 11 GB transformer.
 
 Nothing here changes a Mac over 24 GB: the helper only calls into this
-module on the streamed path (the cache aside, which is exact everywhere).
+module on the streamed path (the cache aside, which is exact everywhere, and
+the decode watch below).
+
+4. **Decode watch** (:func:`install_decode_watch`, every Mac, 5.2.19). ffmpeg's
+   messages go to a file instead of a pipe nobody read, the decode says where
+   it is, and one that stops moving is recovered or stopped. The frames and the
+   ffmpeg settings are the engine's own.
 """
 from __future__ import annotations
 
@@ -42,12 +48,16 @@ import collections
 import os
 import stat
 import sys
+import tempfile
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 __all__ = [
     "EmbeddingCache",
     "EMBEDDINGS",
+    "OnDemandLoraState",
     "StreamedLoras",
     "embedding_key",
     "stream_text_encoder_wanted",
@@ -432,6 +442,7 @@ def install_chunked_decode(chunk_frames: int = DECODE_CHUNK_FRAMES) -> bool:
         for s in range(0, T, N):
             y = self.conv(_spatial_pad(self, _time_window(x, s, min(T, s + N), p)))
             _materialize(y)
+            decode_beat()
             outs.append(y)
         return mx.concatenate(outs, axis=1)
 
@@ -450,6 +461,7 @@ def install_chunked_decode(chunk_frames: int = DECODE_CHUNK_FRAMES) -> bool:
             g = mx.concatenate(parts, axis=1) if len(parts) > 1 else g
             y = c2.conv(_spatial_pad(c2, g)) + x[:, s:e]
             _materialize(y)
+            decode_beat()
             outs.append(y)
         return mx.concatenate(outs, axis=1)
 
@@ -462,6 +474,291 @@ def install_chunked_decode(chunk_frames: int = DECODE_CHUNK_FRAMES) -> bool:
 def chunked_decode_wanted() -> bool:
     return (os.environ.get("LTX_CHUNKED_DECODE") or "1").strip().lower() not in (
         "0", "false", "no", "off")
+
+
+# ---------------------------------------------------------------------------
+# 1c. Decode watch (5.2.19)
+# ---------------------------------------------------------------------------
+#
+# WHAT HUNG. The engine starts ffmpeg with stderr=PIPE and never reads it.
+# ffmpeg (7 and later) prints a progress line there twice a second from the
+# moment its output is open, whether or not frames arrive: 240 bytes a second,
+# measured with the 9.0.2 the Mac app ships. A macOS pipe holds 64 KB, so about
+# four minutes after the FIRST frame ffmpeg blocks on its own messages, never
+# finishes the file, and the helper waits for it for ever.
+# It never showed while the whole clip was decoded before the first frame was
+# written: the writing takes seconds. The exact streaming decode (5.2.13, the
+# low_ram_chunked cells: 1024x576 10 s, 1280x704 5 s ... on 8-24 GB Macs)
+# writes a chunk, decodes the next for minutes, writes it, ... with ffmpeg open.
+#
+# THE FIX is `_Ffmpeg`: ffmpeg's messages go to a temporary FILE, and -nostats
+# drops the progress lines. No thread to starve, and no frame or codec setting
+# changes, so the clip is byte for byte the same.
+#
+# THE WATCH is for whatever else can stop. "Moving" is a finished GPU piece, a
+# frame handed to ffmpeg, or the output file growing. The limit counts time
+# WITHOUT any of those, never total time. Time the process did not run (the
+# Mac asleep, the process suspended) is not counted.
+
+DECODE_STALL_SEC = 1200          # 20 min without one finished piece or frame
+DECODE_COARSE_FACTOR = 6         # 2 h where a decode is ONE GPU piece (big Macs)
+DECODE_NOTE_SEC = 60             # a line in the log at least this often
+DECODE_TICK_SEC = 5
+_WATCH: list = []                # the running decode's watch (one at a time)
+
+STALL_ENCODER = ("Saving the clip stopped twice: the video writer made no "
+                 "progress for {m} minutes each time. Check that the disk the "
+                 "clips are saved on is connected and has free space, then "
+                 "press Retry.")
+STALL_GPU = ("The clip was drawn, but turning it into video stopped: no progress "
+             "for {m} minutes. Phosphene stopped it instead of waiting. Press "
+             "Retry with the same settings.")
+
+
+def decode_stall_sec() -> float:
+    """The no-progress limit in seconds; 0 switches stopping off (the log
+    lines stay). LTX_DECODE_STALL_SEC overrides it, never below a minute."""
+    raw = (os.environ.get("LTX_DECODE_STALL_SEC") or "").strip()
+    try:
+        value = float(raw) if raw else float(DECODE_STALL_SEC)
+    except ValueError:
+        return float(DECODE_STALL_SEC)
+    return 0.0 if value <= 0 else max(60.0, value)
+
+
+def decode_beat() -> None:
+    """One piece of the decode finished. Free when no decode is watched."""
+    if _WATCH:
+        _WATCH[-1].beat()
+
+
+class DecodeWatch:
+    """Where a decode is, and what to do when it stops moving."""
+
+    def __init__(self, log, give_up, output_path="", limit=None, tick=DECODE_TICK_SEC,
+                 clock=time.monotonic):
+        self.log, self.give_up, self.output_path = log, give_up, str(output_path)
+        self.limit = decode_stall_sec() if limit is None else float(limit)
+        self.tick, self.clock = float(tick), clock
+        self.phase, self.fine, self.ffmpeg = "sound", True, None
+        self.frames = self.total = self.beats = 0
+        self.ffmpeg_stopped = False
+        self.ffmpeg_code = None          # how ffmpeg ended, once it has
+        self._size = -1
+        self._idle = self._since_note = 0.0
+        self._seen = 0
+        self._over = threading.Event()
+
+    def beat(self) -> None:
+        self.beats += 1
+
+    def enter(self, phase: str) -> None:
+        self.phase = phase
+        self.beats += 1
+
+    def where(self) -> str:
+        if self.phase == "sound":
+            return "decoding the sound"
+        if self.phase == "finish":
+            return f"finishing the file, all {self.frames} frames written"
+        what = "writing frames" if self.phase == "write" else "decoding the pictures"
+        return f"{what}, {self.frames} of {self.total} frames written"
+
+    def check(self, dt: float) -> None:
+        """One tick of `dt` seconds that this process really ran."""
+        if self._over.is_set():
+            return
+        try:
+            size = os.path.getsize(self.output_path)
+        except OSError:
+            size = -1
+        moved = self.beats != self._seen or size != self._size
+        self._seen, self._size = self.beats, size
+        self._idle = 0.0 if moved else self._idle + dt
+        self._since_note += dt
+        if self._since_note >= DECODE_NOTE_SEC:
+            self._since_note = 0.0
+            self.log(f"vae-decode: {self.where()}, last step {self._idle:.0f} s ago")
+        if not self.limit:
+            return
+        encoder = self.phase in ("write", "finish")
+        limit = self.limit * (1 if encoder or self.fine else DECODE_COARSE_FACTOR)
+        if self._idle < limit:
+            return
+        minutes = max(1, round(limit / 60))
+        proc = self.ffmpeg
+        if encoder and proc is not None and not self.ffmpeg_stopped:
+            # The helper is waiting for ffmpeg, not for the GPU: ending ffmpeg
+            # hands control back to the decode call, which starts over.
+            self.ffmpeg_stopped, self._idle = True, 0.0
+            self.log(f"vae-decode: no progress for {minutes} min while "
+                     f"{self.where()}; closing the video writer")
+            proc.kill()
+            return
+        self.log(f"vae-decode: no progress for {minutes} min while {self.where()}; "
+                 f"stopping this render")
+        self._over.set()
+        self.give_up((STALL_ENCODER if encoder else STALL_GPU).format(m=minutes))
+
+    def _run(self) -> None:
+        last = self.clock()
+        while not self._over.wait(self.tick):
+            now = self.clock()
+            dt, last = min(max(0.0, now - last), 2 * self.tick), now
+            try:
+                self.check(dt)
+            except Exception:                              # noqa: BLE001
+                pass          # a watch must never be what breaks the render
+
+    def __enter__(self):
+        _WATCH.append(self)
+        threading.Thread(target=self._run, daemon=True, name="phos-decode-watch").start()
+        return self
+
+    def __exit__(self, *_exc):
+        self._over.set()
+        if self in _WATCH:
+            _WATCH.remove(self)
+
+
+class _Stdin:
+    """ffmpeg's input, telling the watch when a frame is on its way."""
+
+    def __init__(self, pipe, watch):
+        self._pipe, self._watch = pipe, watch
+
+    @property
+    def closed(self):
+        return self._pipe.closed
+
+    def write(self, data):
+        self._watch.enter("write")
+        n = self._pipe.write(data)
+        self._watch.frames += 1
+        self._watch.enter("picture")
+        return n
+
+    def close(self):
+        self._watch.enter("finish")
+        try:
+            self._pipe.close()
+        except BrokenPipeError:
+            if not self._watch.ffmpeg_stopped:
+                raise
+
+
+class _Ffmpeg:
+    """`subprocess` as the engine's decode_and_stream sees it: the same ffmpeg
+    command, its messages in a file instead of a pipe nobody reads."""
+
+    def __init__(self, real, watch):
+        self._real, self._watch = real, watch
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def Popen(self, cmd, **kw):                            # noqa: N802
+        if kw.get("stderr") != self._real.PIPE:
+            return self._real.Popen(cmd, **kw)
+        messages = tempfile.TemporaryFile()
+        kw["stderr"] = messages
+        proc = self._real.Popen([cmd[0], "-nostats", *cmd[1:]], **kw)
+        watch, real_wait = self._watch, proc.wait
+        watch.ffmpeg = proc
+        proc.stdin = _Stdin(proc.stdin, watch)
+
+        def wait(*a, **k):
+            code = watch.ffmpeg_code = real_wait(*a, **k)
+            if code and not watch.ffmpeg_stopped and not messages.closed:
+                messages.seek(0, os.SEEK_END)
+                messages.seek(max(0, messages.tell() - 600))
+                tail = " ".join(messages.read().decode("utf-8", "replace").split())
+                watch.log(f"vae-decode: ffmpeg ended with code {code}: {tail}")
+            messages.close()
+            return code
+        proc.wait = wait
+        return proc
+
+
+class _BeatMx:
+    """`mx` as the engine's decoder sees it: the same module, and each finished
+    ``mx.eval`` is a sign of life."""
+
+    def __init__(self, real, watch):
+        self._real, self._watch = real, watch
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def eval(self, *arrays):
+        getattr(self._real, "eval")(*arrays)
+        self._watch.beat()
+
+
+@contextmanager
+def _watched(log, give_up, output_path):
+    """The running watch, or a new one for a lane that decodes on its own."""
+    if _WATCH:
+        yield _WATCH[-1]
+        return
+    with DecodeWatch(log, give_up, output_path) as watch:
+        yield watch
+
+
+def install_decode_watch(log, give_up) -> bool:
+    """Watch every conv-VAE decode of this helper. `log(line)` writes one log
+    line; `give_up(message)` ends the helper with that message when the GPU
+    itself stopped answering (a stuck GPU call cannot be cancelled from inside
+    the process). Idempotent."""
+    import ltx_core_mlx.model.video_vae.video_vae as vv
+    import ltx_pipelines_mlx.utils._orchestration as orch
+    if getattr(vv.VideoDecoder.decode_and_stream, "_phosphene_watch", False):
+        return True
+    orig_stream, orig_save = vv.VideoDecoder.decode_and_stream, orch.decode_and_save_video
+
+    def decode_and_stream(self, latent, output_path, **kw):
+        with _watched(log, give_up, output_path) as watch:
+            exact = (os.environ.get("LTX_VAE_EXACT_STREAM") or "").strip().lower() in (
+                "1", "true", "yes", "on")
+            watch.output_path = str(output_path)
+            watch.fine = bool(exact or _DECODE_PATCH["on"])
+            watch.total = int(latent.shape[2]) * 8 - 7
+            saved = vv.subprocess, vv.mx
+            vv.subprocess, vv.mx = _Ffmpeg(saved[0], watch), _BeatMx(saved[1], watch)
+            try:
+                for last_try in (False, True):
+                    watch.frames, watch.ffmpeg_stopped, watch.ffmpeg_code = 0, False, None
+                    watch.enter("picture")
+                    try:
+                        orig_stream(self, latent, output_path, **kw)
+                    except BrokenPipeError:                # the writer quit early
+                        if not last_try:
+                            raise
+                        watch.ffmpeg_code = watch.ffmpeg_code or 1
+                    # The engine ignores how ffmpeg ended. After a stall that is not good
+                    # enough: a second writer that failed leaves a cut-off file.
+                    if not watch.ffmpeg_stopped and (not last_try or watch.ffmpeg_code == 0):
+                        return
+                    if last_try:
+                        raise RuntimeError(STALL_ENCODER.format(
+                            m=max(1, round(watch.limit / 60))))
+                    log("vae-decode: decoding the same clip again with a new video writer")
+            finally:
+                vv.subprocess, vv.mx = saved
+
+    def decode_and_save_video(video_decoder, audio_decoder, video_latent, audio_latent,
+                              output_path, **kw):
+        with _watched(log, give_up, output_path) as watch:
+            # The sound is one GPU piece; the short limit only where the
+            # decode is known to be cut small (the streamed path).
+            watch.fine = bool(_DECODE_PATCH["on"])
+            return orig_save(video_decoder, audio_decoder, video_latent, audio_latent,
+                             output_path, **kw)
+
+    decode_and_stream._phosphene_watch = True
+    vv.VideoDecoder.decode_and_stream = decode_and_stream
+    orch.decode_and_save_video = decode_and_save_video
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +911,53 @@ class _LoraBinder:
         return getattr(self._inner, name)
 
 
+class OnDemandLoraState:
+    """A renamed LoRA state dict whose arrays are built when a block binds.
+
+    ``meta`` maps every key (already through ``LTXV_LORA_COMFY_RENAMING_MAP``)
+    to ``(shape, dtype)``; ``load(keys)`` returns ``{key: mx.array}`` for those
+    keys, freshly built. :class:`StreamedLoras` given one of these keeps no
+    A/B in memory: each bind asks for that block's arrays and the shared
+    block drops them at the next bind, exactly like the base weights the
+    block streamer evicts. Why (lab ltx-pro, 13 Dec 2026): a 1.23 GB
+    rank-64 add-on held whole for every block added ~1.2 GiB of Metal
+    memory for the entire render on a 16 GB Mac, including the refine pass
+    where it is switched off. Same bytes, same dtype narrowing, same order,
+    so the output is unchanged.
+    """
+
+    __slots__ = ("meta", "_load")
+
+    def __init__(self, meta, load):
+        self.meta = {str(k): (tuple(int(d) for d in shape), dtype) for k, (shape, dtype) in dict(meta).items()}
+        self._load = load
+
+    def load(self, keys) -> dict:
+        keys = list(keys)
+        got = self._load(keys)
+        missing = [k for k in keys if k not in got]
+        if missing:
+            raise KeyError(f"on-demand LoRA state did not return {missing[:3]}")
+        return got
+
+
+class _Ref:
+    """One on-demand tensor: its key, shape, the dtype it is narrowed to and
+    the rank it is zero-padded to (``rank`` axis 0 for A, 1 for B)."""
+
+    __slots__ = ("key", "shape", "dtype", "target", "pad_to", "axis")
+
+    def __init__(self, key, shape, dtype):
+        self.key, self.shape, self.dtype = key, tuple(shape), dtype
+        self.target, self.pad_to, self.axis = dtype, None, 0
+
+
+def _narrowed(dtype, base, rl):
+    """``runtime_loras._match_dtype``'s rule on a dtype: narrow, never widen."""
+    want = rl._compute_dtype(base)
+    return want if dtype.size > want.size else dtype
+
+
 class StreamedLoras:
     """Unfused runtime LoRAs carried through a ``StreamingLTXModel``.
 
@@ -658,10 +1002,33 @@ class StreamedLoras:
 
         merged: dict[tuple[int, str], list] = {}
         rest = []
+        specs = list(specs)
+        self._on_demand = None
+        for state, _strength in specs:
+            sd = state.sd if hasattr(state, "sd") else state
+            if isinstance(sd, OnDemandLoraState):
+                if len(specs) != 1:
+                    raise ValueError("an on-demand LoRA state must be the only LoRA in the set")
+                self._on_demand = sd
         for state, strength in specs:
             sd = state.sd if hasattr(state, "sd") else state
             non_block = {}
-            for name, (a, b) in rl._split_lora_pairs(sd).items():
+            if self._on_demand is not None:
+                pairs = {}
+                for key, (shape, dtype) in sd.meta.items():
+                    if key.endswith(rl.LORA_A_SUFFIX):
+                        name = key[: -len(rl.LORA_A_SUFFIX)]
+                        b_key = name + rl.LORA_B_SUFFIX
+                        if b_key in sd.meta:
+                            pairs[name] = (_Ref(key, shape, dtype), _Ref(b_key, *sd.meta[b_key]))
+                nb = [n for n in pairs if not n.startswith(block_prefix)]
+                if nb:
+                    got = sd.load([k for n in nb for k in (n + rl.LORA_A_SUFFIX, n + rl.LORA_B_SUFFIX)])
+                    for n in nb:
+                        pairs[n] = (got[n + rl.LORA_A_SUFFIX], got[n + rl.LORA_B_SUFFIX])
+            else:
+                pairs = rl._split_lora_pairs(sd)
+            for name, (a, b) in pairs.items():
                 if name.startswith(block_prefix):
                     idx_s, _, rel = name[len(block_prefix):].partition(".")
                     try:
@@ -715,6 +1082,10 @@ class StreamedLoras:
                     continue
                 if len(deltas) == 1:
                     a, b, s = deltas[0]
+                    if isinstance(a, _Ref):
+                        a.target, b.target = _narrowed(a.dtype, base, rl), _narrowed(b.dtype, base, rl)
+                        combined[i] = (a, b, s)
+                        continue
                 else:
                     dt = deltas[0][0].dtype
                     a = mx.concatenate([d[0].astype(dt) for d in deltas], axis=0)
@@ -735,8 +1106,9 @@ class StreamedLoras:
                 self._eager = True
             scale = next(iter(scales))
             rank = max(ranks)
-            a_dt = next(iter(combined.values()))[0].dtype
-            b_dt = next(iter(combined.values()))[1].dtype
+            a0, b0 = next(iter(combined.values()))[:2]
+            a_dt = a0.target if isinstance(a0, _Ref) else a0.dtype
+            b_dt = b0.target if isinstance(b0, _Ref) else b0.dtype
             zero_a = mx.zeros((rank, in_f), dtype=a_dt)
             zero_b = mx.zeros((out_f, rank), dtype=b_dt)
             first_ab = None
@@ -745,12 +1117,22 @@ class StreamedLoras:
                 if i in combined:
                     a, b, _s = combined[i]
                     r = int(a.shape[0])
-                    if r < rank:
+                    if isinstance(a, _Ref):
+                        if r < rank:
+                            a.pad_to, a.axis = rank, 0
+                            b.pad_to, b.axis = rank, 1
+                        self.applied.append(f"{block_prefix}{i}.{rel}")
+                        if first_ab is None:
+                            # The adapter is built over zeros of the bind shape;
+                            # every bind replaces them with the block's own A/B.
+                            first_ab = (zero_a, zero_b)
+                    elif r < rank:
                         a = mx.concatenate([a, mx.zeros((rank - r, in_f), dtype=a.dtype)], axis=0)
                         b = mx.concatenate([b, mx.zeros((out_f, rank - r), dtype=b.dtype)], axis=1)
-                    self.applied.append(f"{block_prefix}{i}.{rel}")
-                    if first_ab is None:
-                        first_ab = (a, b)
+                    if not isinstance(a, _Ref):
+                        self.applied.append(f"{block_prefix}{i}.{rel}")
+                        if first_ab is None:
+                            first_ab = (a, b)
                 else:
                     a, b = zero_a, zero_b
                 self._per_block.setdefault(i, []).extend(
@@ -790,7 +1172,33 @@ class StreamedLoras:
                 adapter = self._adapters.get(rel)
                 if adapter is not None:
                     adapter.lora_scale = float(s)
-        return self._per_block.get(idx, [])
+        items = self._per_block.get(idx, [])
+        if self._on_demand is None:
+            return items
+        # On demand: build this block's A/B now. Nothing keeps them but the
+        # shared block, which lets go at the next bind.
+        refs = [v for _n, v in items if isinstance(v, _Ref)]
+        if not refs:
+            return items
+        mx = _mx()
+        got = self._on_demand.load([r.key for r in refs])
+        out = []
+        for name, v in items:
+            if isinstance(v, _Ref):
+                arr = got[v.key]
+                if tuple(arr.shape) != v.shape:
+                    raise ValueError(f"on-demand LoRA {v.key}: shape {tuple(arr.shape)}, expected {v.shape}")
+                if arr.dtype != v.target:
+                    arr = arr.astype(v.target)
+                if v.pad_to is not None:
+                    r = int(arr.shape[v.axis])
+                    if v.axis == 0:
+                        arr = mx.concatenate([arr, mx.zeros((v.pad_to - r, arr.shape[1]), dtype=arr.dtype)], axis=0)
+                    else:
+                        arr = mx.concatenate([arr, mx.zeros((arr.shape[0], v.pad_to - r), dtype=arr.dtype)], axis=1)
+                v = arr
+            out.append((name, v))
+        return out
 
     def set_enabled(self, on: bool) -> None:
         on = bool(on) and bool(self._adapters)
@@ -822,6 +1230,8 @@ class StreamedLoras:
         self._adapters = {}
         self._bases = {}
         self._where = {}
+        self._on_demand = None
+        _free()
 
 
 def _engine_declared_scale(rl, path) -> float:

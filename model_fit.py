@@ -25,6 +25,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from ram_limits import eight_gb_enabled, measured, ram_limit
+
 ROOT = Path(__file__).resolve().parent
 SHIPPED = ROOT / "data" / "model_fit.json"
 REFRESH_URL = "https://phosphene.video/app/model-fit.json"
@@ -35,7 +37,7 @@ INTERVAL_SEC = 6 * 3600
 VERDICTS = ("fits", "tight", "no")
 BASES = ("measured", "fleet", "held", "rule", "chosen")
 # The chooser's own download actions. A recommendation can only name these.
-QUEUE_IDS = ("ltx", "ltx_q8", "flux2", "flux3", "h3", "pictures", "music", "voice")
+QUEUE_IDS = ("ltx", "ltx_q8", "flux2", "flux3", "ideogram46", "z_image", "h3", "pictures", "music", "ace_music", "voice")
 GROUPS = ("video", "pictures", "music", "voice", "addons")
 
 _lock = threading.Lock()
@@ -50,9 +52,39 @@ def _read(path: Path):
         return None
 
 
+# These bundled "no" cells restate Studio gates. Keep signed refreshes
+# independent, and preserve all time, fleet and tight-memory observations.
+_ROW_GATES = {
+    # The LTX-2.5 8-bit pack and High add-on serve High, which streams from
+    # "ltx.high_streamed"; the 2.3 pack keeps the resident Q8 tier.
+    "ltx_q8": "ltx.high_streamed", "repo:hq_25": "ltx.high_streamed", "repo:q8": "ltx.standard",
+    "repo:q4": "train.start", "flux3": "flux3.q4",
+    **{f"hub:{variant}-q{q}": "flux3.q4" if q == 4 else ("flux3.q8" if q == 8 else "flux3.q6")
+       for variant in ("distilled", "base") for q in (4, 6, 8)},
+}
+
+
 def shipped() -> dict:
-    return _read(SHIPPED) or {"schema": 1, "version": "0", "rows": {}, "sets": [], "classes": [16, 24, 32, 48, 64],
-                              "lowest_floor_gb": 16}
+    doc = _read(SHIPPED) or {"schema": 1, "version": "0", "rows": {}, "sets": [],
+                             "classes": [8, 16, 24, 32, 48, 64]}
+    use_8gb = eight_gb_enabled()
+    doc["lowest_floor_gb"] = 8 if use_8gb else ram_limit("ltx.start")
+    if not use_8gb:
+        ltx_floor = ram_limit("ltx.start")
+        for rid in ("ltx", "ideogram46", "z_image"):
+            cells = doc["rows"].get(rid, {}).get("fit")
+            if isinstance(cells, dict) and "8" in cells:
+                cells["8"] = {"v": "no", "basis": "rule", "need": ltx_floor}
+    for rid, gate in _ROW_GATES.items():
+        minimum = ram_limit(gate)
+        cells = doc["rows"].get(rid, {}).get("fit", {})
+        for size, item in cells.items():
+            if int(size) < minimum:
+                if item.get("need") != minimum:
+                    cells[size] = {"v": "no", "basis": "rule", "need": minimum}
+            elif item.get("v") == "no":
+                cells[size] = {"v": "tight", "basis": "rule"}
+    return doc
 
 
 def _num(x) -> bool:
@@ -115,6 +147,10 @@ def valid(table, base: dict | None = None) -> bool:
                     and ff.get("first") in QUEUE_IDS and ff.get("first") in known
                     and ff.get("then") in QUEUE_IDS and ff.get("then") in known
                     and ff.get("first") != ff.get("then")):
+                return False
+            ff_order = ff.get("order")
+            if ff_order is not None and not (isinstance(ff_order, list) and ff_order
+                                             and all(i in QUEUE_IDS and i in known for i in ff_order)):
                 return False
             for s in ff.get("sets") or []:
                 if not (isinstance(s, dict) and _num(s.get("min_ram_gb")) and _num(s.get("max_ram_gb"))):
@@ -301,6 +337,8 @@ def row_status(t: dict, row_id: str, ram_gb: float, *, code_fits: bool = True, c
            # Only a lab run held to a smaller memory limit is shown as "estimated": it proved
            # the fit on a 64 GB Mac, not on a real Mac of this size (FIT_PROTOCOL trap 3).
            "estimated": c.get("basis") == "held"}
+    if v == "no" and measured(_ROW_GATES.get(row_id), need):
+        out["ram_measured"] = True
     if v == "no" or installed:
         return out
     if free is not None and need_disk > free:
@@ -320,7 +358,7 @@ def recommend(t: dict, cards: list, parts: dict, ram_gb: float, free: int | None
     runtime = int((parts.get("runtime") or {}).get("disk", 0))
     floor = float(t.get("lowest_floor_gb", 16))
     base = dict(kind="none", ids=[], total_bytes=0, need_disk=0, free_after=None, time=None,
-                large=False, lines={}, short_bytes=0)
+                large=False, lines={}, short_bytes=0, meanwhile=None)
     if ram_gb + 0.5 < floor:
         return dict(base, kind="below", floor_gb=int(floor))
     # Quick first (owner, 6 Dec 2026): its own sets for the Macs it covers. They live inside "fast_first" so a
@@ -363,22 +401,57 @@ def recommend(t: dict, cards: list, parts: dict, ram_gb: float, free: int | None
     # A Mac that already has Hailuo H3 is not asked to download LTX-2.5 to make its first video.
     ff = fast_first(t, ram_gb)
     if ff and (by_id.get(ff["then"]) or {}).get("installed") and not (by_id.get(ff["first"]) or {}).get("installed"):
-        options = [o for o in ([i for i in opt if i != ff["first"]] if ff["then"] in opt else opt for opt in options) if o]
+        plain = next((s.get("options") or [] for s in (t.get("sets") or [])
+                      if s["min_ram_gb"] <= ram_gb + 0.5 < s["max_ram_gb"]), [])
+        options = [o for o in ([i for i in opt if i != ff["first"]] for opt in (plain or options)) if o]
+    def has_video(ids):
+        return any((t["rows"].get(i) or {}).get("group") == "video" for i in ids)
+
     fallback = None
+    # Low disk (owner, 16 Dec 2026, fleet: 63% of 16 GB Macs left the chooser when it quietly
+    # pre-ticked a picture model because no video model fitted): a video set ranked above the
+    # first set that fits stays the recommendation, as no_space with how much to free; the set
+    # that fits rides along as `meanwhile`, something the person can choose, never pre-ticked.
+    video_miss = None          # the closest video set ranked above the first picture-only set
+    pictures_seen = False
+    leads_video = None
     for option in options:
         if not all(usable(i) for i in option):
             continue
+        if leads_video is None:
+            leads_video = has_video(option)
         todo, dl, need = cost(option)
         if fallback is None or need < fallback[2]:
             fallback = (option, dl, need)
         if free is None or need <= free:
+            if video_miss and todo and not has_video(option):
+                # A video set further down that fits (16 GB: Hailuo H3 Smallest when LTX-2.5 does
+                # not) is still video for this Mac: recommend it as it is (review, 16 Dec 2026).
+                later = next(((o, *cost(o)[1:]) for o in options[options.index(option) + 1:]
+                              if has_video(o) and all(usable(i) for i in o) and cost(o)[2] <= free), None)
+                if later:
+                    l_option, l_dl, l_need = later
+                    out = dict(base, kind="set" if cost(l_option)[0] else "installed", ids=list(l_option),
+                               total_bytes=l_dl, need_disk=l_need, free_after=int(free - (l_need - reserve)))
+                    break
+                v_option, v_dl, v_need = video_miss
+                out = dict(base, kind="no_space", ids=list(v_option), total_bytes=v_dl, need_disk=v_need,
+                           short_bytes=int(v_need - (free or 0)),
+                           meanwhile=dict(ids=list(option), total_bytes=dl, need_disk=need))
+                break
             out = dict(base, kind="set" if todo else "installed", ids=list(option), total_bytes=dl,
                        need_disk=need, free_after=None if free is None else int(free - (need - reserve)))
             break
+        if not has_video(option):
+            pictures_seen = True
+        elif not pictures_seen and (video_miss is None or need < video_miss[2]):
+            video_miss = (option, dl, need)
     else:
         if fallback is None:
             return base
-        option, dl, need = fallback
+        # Nothing fits: on a Mac whose table leads with video, the closest video set, not a
+        # smaller picture set (16 Dec 2026). 8 GB leads with pictures and keeps the smallest.
+        option, dl, need = video_miss if (video_miss and leads_video) else fallback
         out = dict(base, kind="no_space", ids=list(option), total_bytes=dl, need_disk=need,
                    short_bytes=int(need - (free or 0)))
     video = next((i for i in out["ids"] if (t["rows"].get(i) or {}).get("time")), None)
@@ -396,9 +469,9 @@ def recommend(t: dict, cards: list, parts: dict, ram_gb: float, free: int | None
 
 
 def fast_first(t: dict, ram_gb: float) -> dict | None:
-    """The quick-first download order for this Mac (owner, 6 Dec 2026): below `below_ram_gb`,
-    when `first` (LTX-2.5) and `then` (Hailuo H3) are both chosen, `first` downloads first so the
-    first video can start while `then` keeps downloading. None on bigger Macs or without the rule."""
+    """The quick-first download order for this Mac: picture model first, then LTX-2.5,
+    then Hailuo H3, so a new user can make a first picture within minutes while video
+    keeps downloading. None without the rule or above below_ram_gb."""
     ff = t.get("fast_first") or {}
     try:
         if not ff or ram_gb + 0.5 >= float(ff.get("below_ram_gb", 0)):
@@ -407,7 +480,10 @@ def fast_first(t: dict, ram_gb: float) -> dict | None:
         return None
     if not ff.get("first") or not ff.get("then"):
         return None
-    return dict(first=ff["first"], then=ff["then"])
+    out = dict(first=ff["first"], then=ff["then"])
+    if isinstance(ff.get("order"), list) and ff["order"]:
+        out["order"] = list(ff["order"])
+    return out
 
 
 def presets(t: dict, cards: list, parts: dict, ram_gb: float, free: int | None, *, reserve: int,
@@ -460,8 +536,8 @@ def presets(t: dict, cards: list, parts: dict, ram_gb: float, free: int | None, 
 # with a "makes" key of the same shape, but it can only name rows the Studio offers.
 # Pictures (owner, 30 Nov 2026: "FLUX.2 should not be there; instead H3 Image and/or FLUX.3"): two
 # picture cards, FLUX.3 [klein] and MiniMax-H3-Image. FLUX.2 [klein] stays on the Models page.
-MAKES = (("video", ("ltx",)), ("pictures", ("flux3",)), ("h3_pictures", ("pictures",)),
-         ("music", ("music",)), ("voice", ("voice",)), ("detailed", ("h3",)))
+MAKES = (("video", ("ltx",)), ("pictures", ("flux3", "ideogram46")), ("h3_pictures", ("pictures",)),
+         ("music", ("music",)), ("ace_music", ("ace_music",)), ("voice", ("voice",)), ("detailed", ("h3",)))
 
 
 def makes(t: dict, cards: list, ram_gb: float) -> list:

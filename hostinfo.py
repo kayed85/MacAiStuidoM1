@@ -15,6 +15,8 @@ import platform
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 IS_MAC = sys.platform == "darwin"
@@ -432,3 +434,211 @@ def h3_env_defaults() -> dict[str, str]:
     Linux: the MLX Vulkan backend addresses one storage buffer through a 2 GiB binding, and the video VAE's
     default 8-tile batch asks attention for 2.48 GB at 640x384 (H3_VAE_BATCH=1 decodes tile by tile)."""
     return {} if IS_MAC else {"H3_VAE_BATCH": "1"}
+
+
+# Only the loopback memory view consumes this sample. Never add it to host
+# facts, job state, diagnostics or telemetry. Read executable paths, never argv.
+def _process_footprints(lib):
+    count = lib.proc_listallpids(None, 0)
+    if count <= 0:
+        return
+    pids = (ctypes.c_int * (count + 256))()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    info = (ctypes.c_uint32 * 16)()  # proc_bsdshortinfo, sys/proc_info.h
+    path = ctypes.create_string_buffer(4096)
+    # rusage_info_v0: 16-byte UUID, seven uint64 fields, ri_phys_footprint,
+    # start and exit times (sys/resource.h).
+    usage = (ctypes.c_uint64 * 12)()
+    for pid in pids[:max(0, count)]:
+        if pid <= 0 or lib.proc_pid_rusage(pid, 0, usage) or not usage[9]:
+            continue
+        if lib.proc_pidinfo(pid, 13, 0, info, 64) != 64:
+            continue
+        if lib.proc_pidpath(pid, path, len(path)) > 0:
+            exe = path.value
+        else:
+            exe = bytes(info)[16:32].split(b"\0")[0]
+        exe = exe.decode("utf-8", "replace")
+        args = ()
+        if "/" not in exe or exe.rsplit("/", 1)[-1].lower().startswith("python"):
+            # proc_pidpath refuses some apps' processes (Firefox): the command line still has
+            # the program path, and a Python process's script says whose it is.
+            path_arg, args = _process_args(lib, pid)
+            if "/" not in exe and path_arg.startswith("/"):
+                exe = path_arg
+        yield pid, info[1], info[9], exe, usage[9], args
+
+
+_ARGS_BUF = None
+
+
+def _process_args(lib, pid):
+    """(program path, arguments) of one process from KERN_PROCARGS2; ("", ()) when macOS will
+    not say. The buffer is argc, the program path, padding, argc arguments, then the
+    environment, which is never read."""
+    global _ARGS_BUF
+    try:
+        if _ARGS_BUF is None:
+            _ARGS_BUF = ctypes.create_string_buffer(1 << 18)
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(len(_ARGS_BUF))
+        if lib.sysctl(mib, 3, _ARGS_BUF, ctypes.byref(size), None, 0) or size.value <= 4:
+            return "", ()
+        return _parse_procargs(_ARGS_BUF.raw[:size.value])
+    except Exception:                                      # noqa: BLE001
+        return "", ()
+
+
+def _parse_procargs(raw):
+    argc = int.from_bytes(raw[:4], sys.byteorder)
+    path, _, rest = raw[4:].partition(b"\0")
+    rest = rest.lstrip(b"\0")
+    args = rest.split(b"\0")[:max(0, argc)] if argc > 0 else []
+    decode = lambda b: b.decode("utf-8", "replace")
+    return decode(path), tuple(decode(a) for a in args)
+
+
+def _is_phosphene_copy(exe, args):
+    """A Python process whose interpreter or script lives in a Phosphene folder: another Studio,
+    a Pro worker or a helper. It is Phosphene to the user, never "python3.11"."""
+    if not exe.rsplit("/", 1)[-1].lower().startswith("python"):
+        return False
+    args = tuple(args)
+    # A venv interpreter resolves to a shared uv Python: the path it was started as (argv[0])
+    # is what names the install.
+    started = args[0] if args else ""
+    script = next((a for a in args[1:] if not a.startswith("-")), "")
+    if script.rsplit("/", 1)[-1] == "mlx_ltx_panel.py":
+        return True
+    return any(part.lower().startswith("phosphene")
+               for path in (exe, started, script) for part in path.split("/")[:-1])
+
+
+def _group_footprints(rows, studio_pid, uid):
+    """Fold Studio's child tree first, then nested helper bundles."""
+    rows = [tuple(row) + ((),) * (6 - len(row)) for row in rows]
+    children = {}
+    parents = {}
+    paths = {}
+    roots = [studio_pid]
+    for pid, parent, user, exe, _, args in rows:
+        children.setdefault(parent, []).append(pid)
+        parents[pid] = parent
+        if "/" in exe:
+            paths[pid] = exe
+        # Every Phosphene process takes its children along (another Studio's renders).
+        if user == uid and ("/Phosphene.app/" in exe or _is_phosphene_copy(exe, args)):
+            roots.append(pid)
+    owned = set()
+    todo = roots
+    while todo:
+        pid = todo.pop()
+        if pid not in owned:
+            owned.add(pid)
+            todo.extend(children.get(pid, ()))
+    apps = {}
+    studio = 0
+    for pid, parent, user, exe, size, args in rows:
+        if user != uid or not exe:
+            continue
+        if "/" not in exe:
+            # macOS gave only the short process name (a sandboxed helper such as Firefox's
+            # plugin-container): count it with the nearest app it was started from.
+            # A shell or launcher in between has a path but no app: keep climbing.
+            up, hops = parent, 0
+            while up in parents and ".app/" not in paths.get(up, "") and hops < 8:
+                up, hops = parents[up], hops + 1
+            if ".app/" in paths.get(up, ""):
+                exe = paths[up]
+        root, sep, _ = exe.partition(".app/")
+        name = root.rsplit("/", 1)[-1]
+        if pid in owned or (sep and name == "Phosphene") or _is_phosphene_copy(exe, args):
+            studio += size
+            continue
+        if (not name or exe.startswith(("/System/Library/", "/usr/libexec/", "/usr/sbin/"))
+                or (not sep and (".xpc/" in exe or ".framework/" in exe))):
+            continue
+        # Only foreground app bundles are candidates for a close suggestion.
+        # In particular never suggest the launcher, the shell or a daemon.
+        bundle = root + ".app" if sep else ""
+        candidate = bool(bundle and not bundle.startswith("/Library/")
+                         and name.lower() not in {"pinokio", "finder", "dock", "systemuiserver",
+                                                 "loginwindow", "terminal", "iterm", "iterm2"})
+        key = (name, bundle, candidate)
+        apps[key] = apps.get(key, 0) + size
+    return studio, sorted(apps.items(), key=lambda item: -item[1])
+
+
+def _memory_capacity(lib):
+    """Same available-page fallback as available_bytes, without subprocesses."""
+    total, percent, _ = _read_macos_memorystatus()
+    stats = (ctypes.c_uint32 * 64)()
+    count = ctypes.c_uint32(len(stats))
+    host = lib.mach_host_self()
+    try:
+        if lib.host_statistics64(host, 4, stats, ctypes.byref(count)) or count.value < 24:
+            return None
+    finally:
+        lib.mach_port_deallocate(ctypes.c_uint32.in_dll(lib, "mach_task_self_"), host)
+    page = os.sysconf("SC_PAGE_SIZE")
+    if not total:
+        return None
+    free = (total * percent // 100 if percent is not None and 0 <= percent <= 100
+            else (stats[0] + stats[2] + stats[22] + stats[23]) * page)
+    if 0 <= free <= total:
+        return total, free, stats[3] * page
+    return None
+
+
+def _swap_used(lib):
+    """Swap in use on disk (vm.swapusage, struct xsw_usage), 0 when unreadable."""
+    try:
+        usage = (ctypes.c_uint64 * 4)()
+        size = ctypes.c_size_t(ctypes.sizeof(usage))
+        if lib.sysctlbyname(b"vm.swapusage", usage, ctypes.byref(size), None, 0):
+            return 0
+        return int(usage[2])
+    except Exception:                                      # noqa: BLE001
+        return 0
+
+
+def _read_memory_view():
+    lib = _get_libsystem()
+    if not IS_MAC or lib is None:
+        return None
+    capacity = _memory_capacity(lib)
+    if not capacity:
+        return None
+    total, free, _wired = capacity
+    studio, apps = _group_footprints(_process_footprints(lib), os.getpid(), os.getuid())
+    if not studio or not 0 <= free <= total:
+        return None
+    # Footprint includes compressed pages. Keep the actual app readings
+    # separate from the proportional drawing when they overlap reclaimable RAM.
+    other = sum(size for _, size in apps[5:])
+    # macOS is what the apps do not explain. Wired memory is not used here: an app's
+    # GPU buffers are wired and already in its footprint, so a render was counted twice
+    # (a 64 GB Mac read about 130 GB while swapping).
+    system = max(0, total - free - studio - sum(size for _, size in apps))
+    return dict(total=total, free=free, studio=studio, system=system, other=other, swap=_swap_used(lib),
+                candidates=[(name, size) for (name, _, close), size in apps if close],
+                apps=[dict(name=name, size=size, close=close, bundle=bundle)
+                      for (name, bundle, close), size in apps[:5]])
+
+
+_view_lock = threading.Lock()
+_view_at = -math.inf
+_view_data = None
+
+
+def local_memory_view():
+    """One sample across all tabs, including failed attempts. Never log errors."""
+    global _view_at, _view_data
+    with _view_lock:
+        if time.monotonic() - _view_at >= 3:
+            try:
+                _view_data = _read_memory_view()
+            except Exception:
+                _view_data = None
+            _view_at = time.monotonic()
+        return _view_data

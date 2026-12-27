@@ -19,14 +19,14 @@
 // so the section, the disk bar and the progress bar agree. The sun stays the warning colour.
 const MODELS_KIND_HUE = {video: 'var(--mdl-video)', image: 'var(--mdl-image)', audio: 'var(--mdl-audio)'};
 const MODELS_HUE = {ltx: MODELS_KIND_HUE.video, ltx_q8: MODELS_KIND_HUE.video, h3: MODELS_KIND_HUE.video,
-  flux2: MODELS_KIND_HUE.image, flux3: MODELS_KIND_HUE.image, pictures: MODELS_KIND_HUE.image, music: MODELS_KIND_HUE.audio, voice: MODELS_KIND_HUE.audio};
+  flux2: MODELS_KIND_HUE.image, flux3: MODELS_KIND_HUE.image, ideogram46: MODELS_KIND_HUE.image, z_image: MODELS_KIND_HUE.image, pictures: MODELS_KIND_HUE.image, music: MODELS_KIND_HUE.audio, ace_music: MODELS_KIND_HUE.audio, voice: MODELS_KIND_HUE.audio};
 // Each model by its own name, then its version: people choose by model (owner, 26 Nov 2026).
 // Model names are not UI copy and are never translated.
 // The version is what the fit table's engine name adds after the model's own name
 // ("LTX-2.5 4-bit" -> "4-bit", "Hailuo H3 Compact" -> "Compact").
 const MODELS_NAME = {ltx: 'LTX-2.5', ltx_q8: 'LTX-2.5', h3: ['Hailuo', 'H3'].join(' '), flux2: ['FLUX.2', '[klein]'].join(' '),
-  flux3: ['FLUX.3', '[klein]'].join(' '),
-  pictures: 'MiniMax-H3-Image', music: 'YuE2', voice: 'Qwen3-TTS'};
+  flux3: ['FLUX.3', '[klein]'].join(' '), ideogram46: 'Ideogram 4.6', z_image: 'Z-Image-Turbo',
+  pictures: 'MiniMax-H3-Image', music: 'YuE2', ace_music: T('ace.model', 'ACE Music V1 Flash'), voice: 'Qwen3-TTS'};
 const MODELS_MING = ['Ming-Image', '0.2', 'De' + 'sign'].join(' ');
 const MODELS_PH3 = ['P-H3-Image'].join('');
 const MODELS_FLUX = ['FLUX'].join('');
@@ -45,7 +45,7 @@ function modelsLabel(id, plan = M.plan, nameOnly = false) {
   if (id === 'h3' && !c.installed && typeof modelsH3Options === 'function' && modelsH3Options(plan).length > 1) version = modelsH3OptionName(modelsH3Chosen(plan).id);
   return (nameOnly ? model : [model, version].filter(Boolean).join(' ')) || id;
 }
-const MODELS_KIND = {ltx: 'video', ltx_q8: 'video', h3: 'video', flux2: 'image', flux3: 'image', pictures: 'image', music: 'audio', voice: 'audio'};
+const MODELS_KIND = {ltx: 'video', ltx_q8: 'video', h3: 'video', flux2: 'image', flux3: 'image', ideogram46: 'image', z_image: 'image', pictures: 'image', music: 'audio', ace_music: 'audio', voice: 'audio'};
 // The music and voice samples' loudness, 36 steps (measured from the files).
 const MODELS_WAVE = {
   music: [0.34, 0.68, 0.84, 0.64, 1, 0.72, 0.47, 0.75, 0.82, 0.67, 0.62, 0.69, 0.66, 0.67, 0.65, 0.73, 0.64, 0.71, 0.93, 0.37, 0.79, 0.86, 0.69, 0.64, 0.77, 0.88, 0.6, 0.84, 0.83, 0.58, 0.85, 0.83, 0.46, 0.6, 0.36, 0.24],
@@ -92,17 +92,29 @@ function modelsWords() {
   const h3First = !!modelsH3Offer().first;
   return {
     ltx: [null, h3First ? modelsLtxBesideH3() : T('models.ltx_line', 'Short clips with their own sound, from a prompt or a picture.')],
-    ltx_q8: [null, T('models.ltx_q8_line', 'Needed to train characters and voices. Adds to the 4-bit version.')],
+    ltx_q8: [null, modelsLtxQ8Line()],
     flux2: [null, T('models.flux2_line', 'Pictures from a prompt. The smallest download.')],
     flux3: [null, T('models.flux3_line', 'Sharp pictures from a prompt or from your own pictures. A quick download.')],
+    ideogram46: [null, T('models.ideogram46_line', 'Sharp pictures and text at 1024 x 1024 (Free, non-commercial).')],
+    z_image: [null, T('models.z_image_line', 'Compact pictures from a prompt. A small download.')],
     h3: [null, h3First ? modelsH3Best() : T('models.h3_line', 'Finer motion, and spoken dialogue with matching lips. The biggest download.')],
     pictures: [null, modelsPicturesLine()],
+    ace_music: [null, T('models.music_line', 'Songs with vocals from your lyrics, or instrumentals.')],
     music: [null, T('models.music_line', 'Songs with vocals from your lyrics, or instrumentals.')],
     voice: [null, T('models.voice_line', 'Narration and spoken lines from text.')]
   };
 }
 // MiniMax-H3-Image shares files with Hailuo H3 only beside Full quality (the text encoder) or Smallest (its
 // text reader); beside Compact it fetches its own (the server's shares_h3, 30 Nov 2026).
+function modelsLtxQ8Line(plan = M.plan) {
+  const c = modelsCard(plan, 'ltx_q8');
+  if (c && c.high_only_mac) {
+    return T('models.ltx_q8_line_high',
+      'Needed for High quality. High also needs the 29.5 GB High add-on (about 50 GB in all). Adds to the 4-bit version.');
+  }
+  return T('models.ltx_q8_line_addon',
+    'Needed for High quality, characters, and voices. High also needs the 29.5 GB High add-on (about 50 GB in all). Adds to the 4-bit version.');
+}
 function modelsPicturesLine(plan = M.plan) {
   const c = modelsCard(plan, 'pictures');
   if (c && c.shares_h3 === false) return T('models.pictures_line_own', 'Large, high-resolution pictures and photo edits.');
@@ -412,7 +424,7 @@ function modelsH3OptionSelect(plan) {
 // option on the Hailuo H3 card instead (install_components.json "options").
 function modelsQuickTest(plan, pick) {
   const o = modelsH3Offer(plan);
-  if (!o.first || o.installed || Number(plan.ram_gb || 0) > 24.5) return null;
+  if (!o.first || o.installed || Number(plan.ram_gb || 0) > (plan.first_clip_gb || 24) + 0.5) return null;
   // Quick-first Macs get both models in order instead of a swap (modelsFastFirstLine).
   if (modelsFastFirst(plan)) return null;
   const ltx = modelsCard(plan, 'ltx');
@@ -445,6 +457,26 @@ function modelsFastFirst(plan = M.plan) {
   if (!a || !b || a.installed || b.installed) return null;
   if (['no', 'off'].includes(modelsRowStatus(a)) || ['no', 'off'].includes(modelsRowStatus(b))) return null;
   return rule;
+}
+function modelsFirstDownloadId(plan = M.plan, ids = [...M.sel]) {
+  if (!ids || ids.length < 2) return '';
+  const rule = plan && plan.fast_first;
+  const order = (rule && Array.isArray(rule.order) && rule.order.length) ? rule.order : ['ideogram46', 'flux3', 'ltx', 'h3'];
+  const ranked = ids.filter(id => order.includes(id));
+  if (ranked.length < 2) return '';
+  ranked.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return ranked[0] || '';
+}
+function modelsHasPicBeforeVideo(plan = M.plan, ids = [...M.sel]) {
+  const first = modelsFirstDownloadId(plan, ids);
+  return ['ideogram46', 'z_image', 'flux3', 'flux2'].includes(first) && ids.some(id => id === 'ltx' || id === 'h3');
+}
+let _mdlPicReadyShown = false;
+let _mdlAddH3Shown = false;
+function _modelsFunnelEvent(card, action, extra = {}) {
+  try {
+    if (typeof _uiEvent === 'function') _uiEvent('first_start_card', {card, action, ...extra});
+  } catch (_) {}
 }
 // Room for LTX-2.5 and Hailuo H3 together? While the person has not picked a Hailuo H3 download by hand, the server
 // re-picks the pack that fits beside LTX-2.5 once LTX-2.5 is ticked (catalog selected=), so any runnable pack that
@@ -513,8 +545,16 @@ function modelsFastFirstLine(plan) {
       return p.textContent ? p : null;
     }
     if (!modelsTickable(h3)) return null;
+    if (!_mdlAddH3Shown) { _mdlAddH3Shown = true; _modelsFunnelEvent('chooser_add_h3', 'shown'); }
     p.append(document.createTextNode(T('models.ff_add_h3', 'Hailuo H3 runs on this Mac too. Tick it and it downloads after LTX-2.5, while you make your first video.') + ' '));
-    add(T('models.ff_add_h3_btn', 'Add Hailuo H3'), 'h3');
+    const addH3Btn = modelsEl('button', 'mdl-link', T('models.ff_add_h3_btn', 'Add Hailuo H3'));
+    addH3Btn.type = 'button';
+    addH3Btn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      _modelsFunnelEvent('chooser_add_h3', 'pressed');
+      M.touched = true; M.sel.add('h3'); modelsRefresh();
+    });
+    p.append(addH3Btn);
     return p;
   }
   if (hasH && !hasL) {
@@ -669,9 +709,17 @@ function modelsMoving(plan) {
   return [...(plan.cards || []), ...(plan.features || []), ...(plan.library || []), ...(plan.community || []), ...(plan.pro_speedups || [])].some(busy);
 }
 function modelsDefaultSel(plan) {
+  // Short of space (16 Dec 2026): nothing pre-ticked, not even the part of the set that fits;
+  // the space panel says what to free and offers what fits as its own click. (The server sizes
+  // against the drive the models are on now; another drive picked in the Mac app decides itself.)
+  const short = plan.recommendation?.kind === 'no_space';
+  if (short && !modelsElsewhere()) return new Set();
   const ids = Array.isArray(plan.recommended_ids) ? plan.recommended_ids : [];
   const rows = new Set((plan.makes || []).map(m => m.id));
-  return new Set(ids.filter(i => rows.has(i) && modelsTickable(modelsCard(plan, i))));
+  const pick = ids.filter(i => rows.has(i) && modelsTickable(modelsCard(plan, i)));
+  // Another drive picked: the whole set must fit there, or nothing is pre-ticked.
+  if (short) { const free = modelsFree(plan); if (!pick.length || free == null || modelsNeed(plan, pick) > free) return new Set(); }
+  return new Set(pick);
 }
 // Can be ticked for download now: offered, runs here, not installed, room for it alone.
 function modelsTickable(c) {
@@ -852,6 +900,9 @@ function modelsStatusText(row, st) {
   const f = row.fit_row || {};
   if (st === 'no') {
     const need = f.need_ram || row.min_ram_gb;
+    if (f.ram_measured || (row.ram_measured && need === row.min_ram_gb)) {
+      return T('models.ram_measured', 'Needs a {gb} GB Mac, measured', {gb: modelChoiceNum(need, 0)});
+    }
     return need ? T('models.needs_memory', 'Needs {gb} GB of memory', {gb: modelChoiceNum(need, 0)}) : T('choose.st_cannot_plain', 'Cannot run on this Mac');
   }
   if (st === 'disk') return T('models.needs_space_free_up', 'Free up {size} to download', {size: modelChoiceBytes(f.short_bytes)});
@@ -940,6 +991,8 @@ function modelsRenderGuided(plan, below) {
   lead.hidden = false;
   lead.textContent = below
     ? T('models.below_lead', 'This Mac has {gb} GB of memory. Phosphene’s models need {floor} GB or more, so there is nothing this Mac can download.', {gb: modelChoiceNum(plan.machine?.ram_gb || 0, 0), floor: modelChoiceNum(plan.recommendation?.floor_gb || 16, 0)})
+    : modelsHasPicBeforeVideo(plan)
+      ? T('models.pic_first_lead', 'Your picture model downloads first so you can make your first picture while video keeps downloading.')
     : modelsFastFirst(plan) && M.sel.has('ltx') && M.sel.has('h3')
       ? T('models.ff_lead', 'Both video models run on this Mac. LTX-2.5 downloads first, so your first video can start while Hailuo H3 keeps downloading.')
     : T('models.guided_lead', 'Tick what you want. Each one is already set to the version that runs best on this Mac.');
@@ -947,6 +1000,7 @@ function modelsRenderGuided(plan, below) {
   document.getElementById('mdlNotice').hidden = true;
 
   const rows = (plan.makes || []).map(m => modelsCard(plan, m.id)).filter(Boolean);
+
   const free = modelsFree(plan);
   const needSel = modelsNeed(plan, [...M.sel]);
   // Tiles, grouped as Video, Image and Audio models, side by side: the whole choice fits on
@@ -984,8 +1038,10 @@ function modelsRenderGuided(plan, below) {
   if ([...list.querySelectorAll('.mdl-tile .mdl-note')].some(n => n.textContent.trim())) list.classList.add('has-notes');
   // When space is the limit, that is the first thing to read: the sentence sits above the rows.
   const parts = [];
-  const fact = modelsDiskFact(plan, rows, free);
-  if (fact) parts.push(modelsEl('p', 'mdl-fact', fact));
+  const space = modelsSpacePanel(plan, free);
+  const fact = space ? '' : modelsDiskFact(plan, rows, free);
+  if (space) parts.push(space);
+  else if (fact) parts.push(modelsEl('p', 'mdl-fact', fact));
   parts.push(list);
   if (!fact && !below) {
     // A Mac with room for everything it can run: say so, and take them all in one click.
@@ -1035,7 +1091,10 @@ function modelsTile(c, plan, opts = {}) {
   const tile = modelsEl('div', 'mdl-tile');
   tile.dataset.id = c.id;
   const h3 = c.id === 'h3' ? modelsH3Offer(plan) : {};
-  if (h3.first) tile.classList.add('is-best');
+  // No badge or edge on a card without room (16 Dec 2026), on this drive or the one picked instead.
+  const h3Room = st !== 'disk' && !(c.id === 'h3' && opts.pick && modelsElsewhere() && modelsFree(plan) != null
+    && !c.installed && modelsNeed(plan, ['h3']) > modelsFree(plan));
+  if (h3.first && h3Room) tile.classList.add('is-best');
   tile.dataset.st = noRoom ? 'noroom' : st;
   tile.dataset.state = state;
   tile.style.setProperty('--hue', MODELS_HUE[c.id] || 'var(--site-violet)');
@@ -1084,9 +1143,11 @@ function modelsTile(c, plan, opts = {}) {
   if (packRow) title.append(modelsEl('span', 'mdl-ver', modelsH3OptionName(h3opt.id)));
   else if (version && !h3many) title.append(modelsEl('span', 'mdl-ver', version));
   // Quick-first Macs keep Hailuo H3's badge even when only LTX-2.5 fits the disk today (it is still the hero).
-  if (h3.first && (h3.recommended || (opts.pick && modelsFastFirst(plan)))) title.append(modelsEl('span', 'mdl-badge is-best', T('models.best_for_mac', 'Best for this Mac')));
-  // Quick-first Mac, both ticked: LTX-2.5 says it comes first (the first video starts on it).
-  if (opts.pick && c.id === 'ltx' && on && M.sel.has('h3') && modelsFastFirst(plan)) title.append(modelsEl('span', 'mdl-badge is-first', T('models.ff_badge', 'Downloads first')));
+  if (h3.first && h3Room && (h3.recommended || (opts.pick && modelsFastFirst(plan)))) title.append(modelsEl('span', 'mdl-badge is-best', T('models.best_for_mac', 'Best for this Mac')));
+  // Picture-first / quick-first badge: whichever selected model downloads first carries the badge.
+  const firstDl = opts.pick ? modelsFirstDownloadId(plan) : '';
+  if (opts.pick && on && firstDl && c.id === firstDl) title.append(modelsEl('span', 'mdl-badge is-first', T('models.ff_badge', 'Downloads first')));
+  else if (opts.pick && c.id === 'ltx' && on && M.sel.has('h3') && modelsFastFirst(plan) && !firstDl) title.append(modelsEl('span', 'mdl-badge is-first', T('models.ff_badge', 'Downloads first')));
   body.append(title, modelsEl('p', 'mdl-what', w[1]));
   if (h3many && !packRow) { const picker = modelsH3OptionPicker(plan); if (picker) body.append(picker); }
   if (packRow) { /* the pack lines live in the row under the grid */ }
@@ -1163,12 +1224,21 @@ function modelsTile(c, plan, opts = {}) {
     if (st === 'installed') note.textContent = T('center.installed', 'Installed');
     else if (noRoom) note.textContent = T('models.no_room', 'No room beside what you ticked');
     else note.textContent = modelsStatusText(c, st);
+    const _isEightGbLtx = c.id === 'ltx'
+      && Number(plan.machine?.ram_gb || plan.ram_gb || 0) > 0
+      && Number(plan.machine?.ram_gb || plan.ram_gb || 0) <= 10
+      && Number(plan.recommendation?.floor_gb || 16) <= 8
+      && !['no', 'disk', 'installed'].includes(st);
+    if (_isEightGbLtx) {
+      note.textContent = T('models.eight_gb_video_note', 'Short clips (640x384, up to 3 s). Quit other apps before making video on 8 GB.');
+    }
     if (h3.slow_chip && !noRoom && !['no', 'disk', 'installed'].includes(st)) { note.textContent = modelsH3SlowLine(); note.classList.add('is-plain'); }
     body.append(note);
     if (c.id === 'h3' && !packRow) { const q = modelsQuickTest(plan, true); if (q) body.append(q); }
   } else {
     body.append(modelsStateLine(c, st, state), modelsRowActions({...c, kind: 'queue', name: model}, plan, st));
   }
+  if (c.setup_disk) body.append(modelsEl('span', 'mdl-note', T('ace.space', 'Allow {size} free.', {size: modelChoiceBytes(c.setup_disk)})));
   tile.append(body);
   return tile;
 }
@@ -1178,6 +1248,8 @@ function modelsTile(c, plan, opts = {}) {
 // MODELS_WAVE stays for the narrow rows that have no room for a picture.
 const MODELS_SOUND_PIC = {music: '/webapp/media/choose/music.webp', voice: '/webapp/media/choose/voice.webp'};
 function modelsThumb(id, engine) {
+  if (id === 'ace_music') return modelsThumbIcon('music');
+  if (id === 'ideogram46' || id === 'z_image') return modelsThumbIcon('images');
   const thumb = modelsEl('span', 'mdl-thumb');
   if (MODELS_SOUND_PIC[id]) {
     thumb.classList.add('is-sound-pic');
@@ -1227,6 +1299,65 @@ function modelsQuiet(c) {
   const [model] = modelsNameOf(c || {});
   return /qwen/i.test(model + ' ' + String((c && c.fit_row && c.fit_row.engine) || ''));
 }
+// Low disk (owner, 16 Dec 2026): the model the chooser recommends does not fit the free space.
+// It stays the recommendation, said plainly with how much to free and three ways out (macOS
+// Storage settings, check again, another drive), instead of a picture model pre-ticked in its
+// place. The set that fits today is offered as one click ("meanwhile"), never pre-ticked.
+const MODELS_STORAGE_URL = 'x-apple.systempreferences:com.apple.settings.Storage';
+function modelsSpacePanel(plan, free) {
+  const rec = plan.recommendation || {};
+  if (rec.kind !== 'no_space' || plan.machine?.below_floor || plan.running || free == null) return null;
+  // Video only: an 8 GB Mac short of room for its picture model keeps the plain sentence.
+  const open = (rec.ids || []).filter(id => modelsCard(plan, id) && !modelsCard(plan, id).installed);
+  const ids = open.filter(id => MODELS_KIND[id] === 'video' || modelsCard(plan, id).fit_row?.group === 'video');
+  if (!ids.length) return null;
+  // Sized against the drive the models go to (the Mac app may have picked another one), for
+  // the video models it names (a picture model in the same set is the separate one-click offer).
+  const need = modelsNeed(plan, ids);
+  const short = need - free;
+  if (short <= 0) return null;
+  const box = modelsEl('div', 'mdl-space');
+  box.id = 'mdlSpace';
+  box.setAttribute('role', 'status');
+  const names = modelsList(ids.map(id => modelsLabel(id, plan, true)));
+  box.append(modelsEl('p', 'mdl-space-title', T('models.space_title', 'Free up {size} to download {name}', {size: modelChoiceBytes(short), name: names})));
+  box.append(modelsEl('p', 'mdl-space-line', T('models.space_line', 'Your Mac can run it. {drive} has {free} free; {name} needs {need} free while it downloads and sets up, including room for what you make.', {drive: modelsDriveName(modelsChosenDrive(plan)), free: modelChoiceBytes(free), name: names, need: modelChoiceBytes(need)})));
+  const acts = modelsEl('div', 'mdl-space-acts');
+  const btn = (text, cls, fn) => { const b = modelsEl('button', 'ghost-btn mdl-btn ' + cls, text); b.type = 'button'; b.addEventListener('click', fn); acts.append(b); return b; };
+  btn(T('models.space_storage', 'Open Storage settings'), 'is-download', () => modelsOpenStorage());
+  btn(T('models.space_check', 'Check again'), 'is-check', () => { M.defaulted = false; modelsRefresh(); });
+  const drives = plan.drives || [];
+  if (drives.length > 1 && modelsCanPickDrives(plan)) {
+    btn(T('models.space_drive', 'Use another drive'), 'is-drive', () => {
+      M.whereOpen = true; modelsRender(M.plan);
+      document.querySelector('#modelsPage .mdl-where')?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    });
+  }
+  box.append(acts);
+  const mw = rec.meanwhile;
+  const mwIds = (mw && Array.isArray(mw.ids) ? mw.ids : []).filter(id => modelsTickable(modelsCard(plan, id)));
+  if (mwIds.length && !mwIds.every(id => M.sel.has(id)) && modelsNeed(plan, [...new Set([...M.sel, ...mwIds])]) <= free) {
+    const line = modelsEl('p', 'mdl-space-meanwhile');
+    line.append(document.createTextNode(T('models.space_meanwhile', 'Or start with what fits today:') + ' '));
+    const mwNames = modelsList(mwIds.map(id => modelsLabel(id, plan, true)));
+    const mwBytes = Number(mw.total_bytes || 0);
+    // Already in the download cache (nothing left to fetch): the name alone, never "(0 GB)".
+    const pick = modelsEl('button', 'mdl-link', mwBytes > 0 ? T('models.space_meanwhile_pick', '{names} ({size})', {names: mwNames, size: modelChoiceBytes(mwBytes)}) : mwNames);
+    pick.type = 'button';
+    pick.addEventListener('click', () => { M.touched = true; mwIds.forEach(id => M.sel.add(id)); modelsRefresh(); });
+    line.append(pick);
+    box.append(line);
+  }
+  return box;
+}
+async function modelsOpenStorage() {
+  try {
+    const r = await fetch('/external/open', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'url=' + encodeURIComponent(MODELS_STORAGE_URL)});
+    if (r.ok) return;
+  } catch (_) {}
+  phosToast(T('models.space_storage_manual', 'Open System Settings, then General > Storage.'));
+}
+
 function modelsDiskFact(plan, rows, free) {
   if (free == null || plan.machine?.below_floor) return '';
   const open = rows.filter(c => !c.installed);
@@ -1374,7 +1505,10 @@ function modelsRenderProgress(plan) {
   document.getElementById('mdlTitle').textContent = allDone ? T('choose.ready_title', 'Your models are ready') : T('choose.dl_title', 'Downloading your models');
   const first = items.find(i => i.state !== 'done');
   const firstName = first ? modelsLabel(first.id, plan) : '';
-  // Quick first (6 Dec 2026): LTX-2.5 is ready while Hailuo H3 carries on, so the first video can start now.
+  // Quick first: picture model ready while video keeps downloading, or LTX-2.5 ready while H3 carries on.
+  const readyPicItem = !allDone ? items.find(i => ['flux3', 'ideogram46', 'z_image', 'flux2'].includes(i.id) && i.state === 'done') : null;
+  const videoPending = !allDone && items.some(i => ['ltx', 'h3'].includes(i.id) && i.state !== 'done');
+  const picReady = !!(readyPicItem && videoPending);
   const quickReady = !allDone && plan.fast_first && items.some(i => i.id === 'ltx' && i.state === 'done')
     && items.some(i => i.id === 'h3' && i.state !== 'done');
   const lead = document.getElementById('mdlLead');
@@ -1382,6 +1516,7 @@ function modelsRenderProgress(plan) {
   lead.textContent = allDone ? T('choose.ready_lead', 'Everything you chose is downloaded. Start making.')
     : st === 'paused' ? T('choose.paused_lead', 'Paused. Finished files are kept; Resume carries on from them.')
     : st === 'failed' ? T('choose.failed_lead', 'A download stopped. Your files are kept. Try again to carry on.')
+    : picReady ? T('models.pic_ready_lead', 'Your picture model is ready: make your first picture now while video keeps downloading.')
     : quickReady ? T('models.ff_ready_lead', 'LTX-2.5 is ready: make your first video now. Hailuo H3 keeps downloading, and the Video tab tells you when it is ready.')
     : firstName ? T('models.first_lead', 'You can start making as soon as {what} is ready. Look around meanwhile; the downloads carry on.', {what: firstName}) : '';
   document.getElementById('mdlStorage').hidden = true;
@@ -1409,7 +1544,13 @@ function modelsRenderProgress(plan) {
     li.append(modelsThumb(item.id, card.fit_row?.engine), body, modelsItemActions(item));
     list.append(li);
   }
-  document.getElementById('mdlBody').replaceChildren(list);
+  const bodyChildren = [];
+  if (picReady) {
+    const picCard = modelsBuildPicReadyCard(plan, readyPicItem.id);
+    if (picCard) bodyChildren.push(picCard);
+  }
+  bodyChildren.push(list);
+  document.getElementById('mdlBody').replaceChildren(...bodyChildren);
   // The footer: everything at once.
   const total = items.reduce((a, i) => a + (i.total || 0), 0);
   const done = items.reduce((a, i) => a + (i.state === 'done' ? i.total : i.done || 0), 0);
@@ -1434,8 +1575,55 @@ function modelsRenderProgress(plan) {
   document.getElementById('mdlLater').hidden = true;
   const go = document.getElementById('mdlGo');
   go.hidden = false; go.disabled = false;
-  go.textContent = allDone || quickReady ? T('choose.start_making', 'Start making') : T('choose.keep_working', 'Keep working');
+  go.textContent = allDone || picReady || quickReady ? T('choose.start_making', 'Start making') : T('choose.keep_working', 'Keep working');
   if (allDone) refreshModelChoiceChip(plan);
+}
+function modelsReadyPictureEngine(plan, picId) {
+  if (picId === 'ideogram46') return 'ideogram46_inline';
+  if (picId === 'z_image') return 'z_image_turbo_inline';
+  if (picId === 'flux2') return 'auto';
+  const card = modelsCard(plan, 'flux3');
+  const variant = String((card && card.variant) || 'distilled-q4').replace('-', '_');
+  return 'flux3_' + variant;
+}
+function modelsBuildPicReadyCard(plan, picId) {
+  if (!_mdlPicReadyShown) {
+    _mdlPicReadyShown = true;
+    _modelsFunnelEvent('dl_first_picture', 'shown', {model: picId});
+  }
+  const wrap = modelsEl('div', 'mdl-pic-ready');
+  wrap.id = 'mdlPicReadyCard';
+  wrap.dataset.model = picId;
+  wrap.append(
+    modelsEl('div', 'mdl-pic-ready-ttl', T('models.pic_ready_title', 'Make your first picture now while video keeps downloading')),
+    modelsEl('div', 'mdl-pic-ready-sub', T('models.pic_ready_sub', 'Edit the prompt or press the button to start.'))
+  );
+  const existing = document.getElementById('mdlPicPrompt');
+  const defaultPrompt = T('models.pic_ready_prompt', 'A warm sunlit pottery studio overlooking a quiet misty bay at morning, handcrafted ceramic bowls on a weathered oak table, soft natural window light');
+  const promptEl = document.createElement('input');
+  promptEl.type = 'text';
+  promptEl.id = 'mdlPicPrompt';
+  promptEl.className = 'mdl-pic-prompt';
+  promptEl.value = (existing && existing.value) ? existing.value : defaultPrompt;
+  promptEl.setAttribute('aria-label', T('models.pic_ready_prompt_label', 'Starter picture prompt'));
+  const btn = modelsEl('button', 'mdl-pic-go', T('models.pic_ready_btn', 'Make this picture'));
+  btn.type = 'button';
+  btn.id = 'mdlPicGo';
+  btn.addEventListener('click', () => {
+    const prompt = String(promptEl.value || defaultPrompt).trim() || defaultPrompt;
+    _modelsFunnelEvent('dl_first_picture', 'pressed', {model: picId});
+    M.justSubmitted = false;
+    const engine = modelsReadyPictureEngine(plan, picId);
+    if (typeof startFirstPictureFromCard === 'function') {
+      startFirstPictureFromCard(prompt, engine, 'dl_first_picture');
+    } else {
+      modelsGoMaking();
+    }
+  });
+  const row = modelsEl('div', 'mdl-pic-ready-row');
+  row.append(promptEl, btn);
+  wrap.append(row);
+  return wrap;
 }
 function modelsItemLine(item) {
   const where = item.drive ? item.drive : T('choose.this_mac_title', 'This Mac');
@@ -1476,8 +1664,8 @@ function modelsRows(plan) {
   const words = modelsWords();
   const rows = [];
   for (const c of plan.cards || []) {
-    // The first page's FLUX.3 [klein] card is one of the hub:* versions listed below.
-    if (c.id === 'flux3') continue;
+    // The first page's FLUX.3 [klein] and Ideogram 4.6 cards map to hub:* / feature:ideogram46 below.
+    if (c.id === 'flux3' || c.id === 'ideogram46') continue;
     const w = words[c.id] || [c.id, ''];
     const needs = c.fit_row?.needs || [];
     rows.push({...c, kind: 'queue', name: modelsLabel(c.id, plan), line: w[1], engine: c.fit_row?.engine || '',
@@ -1543,12 +1731,19 @@ function modelsCatalog(plan) {
     ]
   });
   if (h3Offer.first) h3Fam();
+  const ltxQ8Card = modelsCard(plan, 'ltx_q8');
   pushFam({
     id: 'ltx', kind: 'video', name: MODELS_NAME.ltx, thumbId: 'ltx',
     line: h3Offer.first ? modelsLtxBesideH3() : T('models.ltx_line', 'Short clips with their own sound, from a prompt or a picture.'),
     versions: [
       take('ltx', T('models.ver_ltx_4bit', '4-bit · Standard')),
-      take('ltx_q8', T('models.ver_ltx_8bit', '8-bit · Characters & voices'), T('models.note_adds_4bit', 'Adds to 4-bit')),
+      take(
+        'ltx_q8',
+        (ltxQ8Card && ltxQ8Card.high_only_mac)
+          ? T('models.ver_ltx_8bit_high', '8-bit · High quality')
+          : T('models.ver_ltx_8bit', '8-bit · Characters & voices'),
+        T('models.note_adds_4bit_high_addon', 'Adds to 4-bit · High also needs the 29.5 GB High add-on (about 50 GB in all)')
+      ),
       take('repo:hq_25', T('models.ver_ltx_hq', 'High quality · Extend & Keyframes'), T('models.note_adds_8bit', 'Needs 8-bit first')),
       take('repo:q8', T('models.ver_ltx23_q8', 'LTX-2.3 · 8-bit (legacy)'), T('models.note_legacy', 'For older LTX-2.3 projects'))
     ]
@@ -1597,6 +1792,14 @@ function modelsCatalog(plan) {
     line: T('models.flux_family_line', 'Fast pictures from text or references. Pick {flux3} on 24 GB+ Macs, or {flux2} for the smallest download.', {flux3: MODELS_FLUX3, flux2: MODELS_NAME.flux2}),
     versions: fluxVers
   });
+  const _hostRamGb = Number(plan?.machine?.ram_gb || plan?.ram_gb || 0);
+  if (byId.has('z_image') && !(_hostRamGb > 0 && _hostRamGb < 12)) {
+    pushFam({
+      id: 'z_image', kind: 'image', name: MODELS_NAME.z_image, thumbIcon: 'images',
+      line: T('models.z_image_line', 'Compact pictures from a prompt. A small download.'),
+      versions: [take('z_image', T('models.ver_z_image', '4-bit · Compact'))]
+    });
+  }
   pushFam({
     id: 'ph3image', kind: 'image', name: MODELS_PH3, badge: T('models.badge_preview', 'Preview'), thumbIcon: 'images',
     line: T('center.addon_ph3image_line', 'Pictures with exact text in them. Needs {model}.', {model: MODELS_NAME.h3}),
@@ -1612,6 +1815,11 @@ function modelsCatalog(plan) {
     versions: [
       take('music', T('models.ver_yue2', 'Songs & vocals'))
     ]
+  });
+  pushFam({
+    id: 'ace_music', kind: 'audio', name: MODELS_NAME.ace_music, thumbIcon: 'music',
+    line: T('models.music_line', 'Songs with vocals from your lyrics, or instrumentals.'),
+    versions: [take('ace_music', T('models.ver_yue2', 'Songs & vocals'))]
   });
   pushFam({
     id: 'voice', kind: 'audio', name: MODELS_NAME.voice, thumbId: 'voice',
@@ -1954,6 +2162,7 @@ function modelsFamilyRow(fam, plan) {
     titleLine.append(modelsEl('span', 'mdl-badge is-installed', instBadge));
   }
   const desc = modelsEl('p', 'mdl-ctrl-desc', fam.line);
+  if (active.setup_disk) desc.append(' ', T('ace.space', 'Allow {size} free.', {size: modelChoiceBytes(active.setup_disk)}));
   copy.append(titleLine, desc);
   if (fam.id === 'h3' && fam.best && modelsH3Offer(plan).slow_chip) copy.append(modelsEl('p', 'mdl-ctrl-desc is-note', modelsH3SlowLine()));
   ident.append(media, copy);
@@ -2401,7 +2610,7 @@ function modelsRowActions(row, plan, st) {
       add(T('choose.repair', 'Repair'), b => modelChoiceItemAction('repair', row.id, b), 'is-repair');
     } else if (!row.installed && !blocked && !['paused', 'failed', 'damaged'].includes(row.state)) add(T('models.download', 'Download'), b => modelsDownloadOne(row, b), 'is-download');
     if (row.id === 'h3' && row.installed) {
-      if (Number(plan?.ram_gb || 0) >= 24) {
+      if (Number(plan?.ram_gb || 0) >= (plan?.h3_upgrade_gb || 24)) {
         const fullBtn = modelsH3FullButton(row.h3_full_upgrade);
         if (fullBtn) actions.append(fullBtn);
       }
@@ -2789,8 +2998,17 @@ function modelsOrdered() {
   const order = (M.plan?.makes || []).map(m => m.id);
   const rank = id => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
   const ids = [...M.sel].sort((a, b) => rank(a) - rank(b));
-  // Quick-first Mac: LTX-2.5 before Hailuo H3 (the server orders it the same way on submit).
   const rule = M.plan?.fast_first;
+  if (rule && Array.isArray(rule.order) && rule.order.length) {
+    const pri = new Map(rule.order.map((k, i) => [k, i]));
+    const ranked = ids.filter(id => pri.has(id));
+    if (ranked.length > 1) {
+      ranked.sort((a, b) => pri.get(a) - pri.get(b));
+      let idx = 0;
+      return ids.map(id => pri.has(id) ? ranked[idx++] : id);
+    }
+    return ids;
+  }
   if (rule && ids.includes(rule.first) && ids.includes(rule.then) && ids.indexOf(rule.first) > ids.indexOf(rule.then)) {
     ids.splice(ids.indexOf(rule.first), 1);
     ids.splice(ids.indexOf(rule.then), 0, rule.first);
@@ -2895,6 +3113,11 @@ function modelsDriveTile(d, plan) {
     : T('choose.speed_ok', 'Reads {n} MB/s. Fast enough for models.', {n: modelChoiceNum(d.speed.read, 0)})));
   if (canPick) tile.addEventListener('click', () => {
     M.target = d.id; M.targetManual = true; M.moveNote = '';
+    // Short of space and nothing chosen yet: the set the chooser recommends is ticked if it fits there.
+    if (M.plan && M.plan.recommendation?.kind === 'no_space' && !M.touched && !M.sel.size) {
+      const def = modelsDefaultSel(M.plan);
+      if (def.size) { M.sel = def; modelsRefresh(); return; }
+    }
     if (M.plan) modelsRender(M.plan);
   });
   return tile;

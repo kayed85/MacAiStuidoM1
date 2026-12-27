@@ -7,6 +7,7 @@ import struct
 import threading
 import time
 import model_choices
+from ram_limits import ram_limit
 
 
 # These rows delegate to the feature's existing installer and licence checks.
@@ -165,11 +166,18 @@ def targets(p, key):
     if key == 'flux3':
         # The first page's FLUX.3 [klein] card: the version this Mac gets (or already has).
         return [model_choices._flux2_hub_root(p) / ('models--' + model_choices._flux3_repo(p).replace('/', '--'))]
+    if key == 'ideogram46':
+        return [Path(p.ideogram46_paths()['dir'])]
+    if key == 'z_image':
+        return [model_choices._flux2_hub_root(p) / ('models--' + model_choices._z_image_repo_id(p).replace('/', '--'))]
     if key == 'h3':
         components = p.json.loads((p.ROOT / 'install_components.json').read_text())['components']
         return [Path(p.h3_paths().get('models_root') or p.H3_MODELS) / f for k in ('h3_video_source', 'h3_video_q8', 'h3_small_q6', 'h3_small_text', 'h3_video_vae', 'h3_audio_vae') if k in components for f in components[k]['files']]
     if key == 'pictures':
         return [Path(p.h3image_paths()['dir'])]
+    if key == 'ace_music':
+        # A connected folder is never owned or removed by Studio.
+        return [Path(p.MODELS_DIR) / 'ace_music']
     if key == 'music':
         return [Path(p.MUSIC_MODELS)]
     if key == 'voice':
@@ -658,7 +666,7 @@ def inventory(p, plan):
                     card['h3_pack'] = _hp['pack']
                     # Only offer upgrading from Compact/Smallest to Full quality on Macs that meet
                     # the lowest full-model feature floor (24 GB for H3 Remake; 32 GB for P-H3-Image/Restyle).
-                    if float(getattr(p, 'SYSTEM_RAM_GB', 0) or 0) >= 24.0:
+                    if float(getattr(p, 'SYSTEM_RAM_GB', 0) or 0) >= ram_limit("h3.remake_high"):
                         card['h3_full_upgrade'] = p.h3_full_upgrade_plan()
             except Exception:                                      # noqa: BLE001
                 pass
@@ -754,6 +762,11 @@ def inventory(p, plan):
         size_b = int(row.get('bytes') or float(row.get('size_gb') or 0) * 1e9)
         row['fit_row'] = model_choices.row_fit(p, table, rid, installed=row.get('state') == 'installed',
                                                need_disk=size_b + model_choices.RESERVE, free=free)
+        # The LTX-2.5 High add-on serves High, which streams below 48 GB from the
+        # "ltx.high_streamed" floor; without this the Models page fell back to 48.
+        if rid == 'repo:hq_25' and not row.get('min_ram_gb'):
+            from ram_limits import ram_limit
+            row['min_ram_gb'] = int(ram_limit('ltx.high_streamed'))
     plan['community'] = community_rows(p, table, free, plan.get('cards'))
     _pro_rows_fn = getattr(p, 'pro_install_models_rows', None)
     try:
@@ -838,6 +851,8 @@ def community_action(p, key, action, ack):
 def remove(p, key):
     # Inline picture generation holds the GPU gate without occupying STATE.current.
     # Take it non-blocking so a model cannot disappear beneath that job either.
+    if key == 'ace_music' and Path(p.ace_status()['folder']) != Path(p.MODELS_DIR) / 'ace_music':
+        return {'error': 'This folder belongs to you. Studio will leave it in place.'}, 409
     gpu = getattr(p, '_GPU_LOCK', None)
     if gpu is not None and not gpu.acquire(blocking=False):
         return {'error': 'Stop running jobs first.'}, 409
@@ -878,6 +893,7 @@ def _remove_idle(p, key):
         try:
             cache_repo = (hub_catalog(p)[key[4:]]['repo'] if key.startswith('hub:') else
                           model_choices._flux2_repo_id(p) if key == 'flux2' else
+                          model_choices._z_image_repo_id(p) if key == 'z_image' else
                           model_choices._flux3_repo(p) if key == 'flux3' else None)
             if cache_repo:
                 held = hub_writer_locks(p, cache_repo)

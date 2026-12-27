@@ -1,4 +1,5 @@
 """Remake policy plumbing. High quality, Fast · exact and Fast are Free for everyone."""
+from ram_limits import ram_limit, ram_setting
 from pathlib import Path
 import hashlib
 import json
@@ -20,7 +21,7 @@ FREE_SPEC = {
             'measured': {
                 'seconds': 1635,
                 'repeat_seconds': None,
-                'peak_gib': 15.84,
+                'peak_gib': ram_limit("h3.remake_high_peak"),
                 'where': 'M4 Max 64 GB, 480x832, 124 frames, 26 Nov 2026',
             },
         },
@@ -36,7 +37,7 @@ FREE_SPEC = {
             'measured': {
                 'seconds': 1025,
                 'repeat_seconds': 919,
-                'peak_gib': 18.55,
+                'peak_gib': ram_limit("h3.remake_exact_peak"),
                 'where': 'M4 Max 64 GB, 480x832, 124 frames, 27 Nov 2026',
             },
         },
@@ -52,15 +53,15 @@ FREE_SPEC = {
             'measured': {
                 'seconds': 919,
                 'repeat_seconds': None,
-                'peak_gib': 18.55,
+                'peak_gib': ram_limit("h3.remake_fast_peak"),
                 'where': 'M4 Max 64 GB, 480x832, 124 frames, 26 Nov 2026',
             },
         },
     },
     'tiers': [
-        {'min_gb': 24, 'offer': ['high'], 'default': 'high'},
-        {'min_gb': 32, 'offer': ['fast', 'exact', 'high'], 'default': 'exact'},
-        {'min_gb': 64, 'offer': ['fast', 'exact', 'high'], 'default': 'exact'},
+        {'min_gb': ram_limit("h3.remake_high"), 'offer': ['high'], 'default': 'high'},
+        {'min_gb': ram_limit("h3.remake_fast"), 'offer': ['fast', 'exact', 'high'], 'default': 'exact'},
+        {'min_gb': ram_limit("h3.remake_large"), 'offer': ['fast', 'exact', 'high'], 'default': 'exact'},
     ],
     'canvases': [[480, 832], [832, 480]],
     'frames': 124,
@@ -109,7 +110,7 @@ def status(active, spec, memory, budget, engine_ok, adapter_ok, option=None):
               'options': {}}
     for name, row in effective['options'].items():
         minimum = min(t['min_gb'] for t in effective['tiers'] if name in t['offer'])
-        need = (row['measured']['peak_gib'] + .5) * 1.10
+        need = shipped_need_gib(row)
         fits = bool(tier and name in tier['offer'] and need <= budget)
         result['options'][name] = {'seconds': row['measured']['seconds'], 'on': 'M4 Max',
             'min_gb': minimum, 'need_gb': need, 'fits_mac': fits,
@@ -179,6 +180,26 @@ def prompt(describe='', request='', frames=None, fps=None):
         'overall_soundscape:\nThe source soundtrack from <Video 1> continues unchanged throughout the clip.',
         'non_diegetic_music:\nOnly the music already carried from <Video 1>; no music is added.'])
 
+# Lower-memory settings with the same frames (w1-h3-remake, 13 Dec 2026, 124/124 frame hashes equal on
+# the H17 recipe, runs r1b and r2): one DiT block in flight instead of two, the add-on sum finished
+# before the base output with the audit in row slices, the reference video encoded five frames per
+# convolution call (the engine's bit-identical slice), a 0.5 GiB buffer cache while encoding.
+# Slower (encode about +90 s, first denoise step about +12 s on an M4 Max), so only on a budget
+# below what the shipped recipe needs (small_budget): a Mac that runs Remake today keeps today's argv.
+SMALL_MAC_ARGV = ['--dit-serial', '--lora-low-memory', '--vae-encode-chunk', '5', '--encode-cache-gb', '0.5']
+
+
+def shipped_need_gib(row):
+    """Admission need of an option's shipped recipe: its measured peak (ram_limits.json
+    h3.remake_*_peak) plus the h3.runtime overhead, times its margin. The same sum status() admits by."""
+    return (row['measured']['peak_gib'] + ram_setting("h3.runtime", "overhead")) * ram_setting("h3.runtime", "margin")
+
+
+def small_budget(row, memory):
+    """True only where the shipped recipe does not fit the budget; the one switch for every cut."""
+    return float(memory) < shipped_need_gib(row)
+
+
 def argv(spec, option, *, source, picture, canvas, swap, extras, cache, memory, wired):
     row = spec['options'][option]
     result = ['--remake', 'swap', '--reference-video', str(source), '--reference', str(picture),
@@ -189,6 +210,8 @@ def argv(spec, option, *, source, picture, canvas, swap, extras, cache, memory, 
               '--low-memory', 'on', '--memory-gb', str(memory), '--wired-gb', str(wired),
               '--ref-cache', str(cache)]
     result += list(row['argv'])
+    if small_budget(row, memory):
+        result += SMALL_MAC_ARGV      # after the option's own encode settings: the later flag wins
     for item in row['loras']:
         result += ['--lora', str(extras[item['extra']]) + ':' + str(item['scale'])]
     return result

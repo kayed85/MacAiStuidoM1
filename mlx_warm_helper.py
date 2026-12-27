@@ -25,6 +25,7 @@ import os
 import random
 import sys
 import hostinfo
+from ram_limits import ram_limit, ram_setting
 
 import music_tags as _music_tags   # bare section tags, the way YuE2 reads them
 import threading
@@ -103,6 +104,106 @@ LOW_MEMORY = os.environ.get("LTX_LOW_MEMORY", "true").lower() in ("true", "1", "
 LOW_RAM_STREAM = os.environ.get("LTX_LOW_RAM_STREAM", "0").lower() in ("true", "1", "yes")
 
 
+# Set by the panel for High below the resident Q8 tier (mlx_ltx_panel.ltx_high_streams,
+# floor ram_limits "ltx.high_streamed"). Fixed for the helper lifetime, like LOW_RAM_STREAM.
+# On a Mac that is below that tier only High reaches a Q8 pipeline: Extend, Keyframes and
+# the IC-LoRA lanes are refused or stay on Q4 there by their own allows_* gates.
+# "high" (what the panel sends) streams only the two-stage HQ lanes; "1" (lab) streams
+# every Q8 pipeline _stream_q8 is called for, including Extend and IC-LoRA.
+Q8_STREAM_MODE = (os.environ.get("LTX_Q8_STREAM") or "").strip().lower()
+Q8_STREAM = Q8_STREAM_MODE in ("1", "high")
+
+
+def _stream_q8(pipe, loras, *, two_stage=False):
+    """Opt into the BasePipeline block loader before any model loads.
+
+    The pinned RetakePipeline constructor discards low_ram_streaming. Set
+    both effects of BasePipeline's flag here, including for Extend.
+    """
+    if not Q8_STREAM or (loras and not _streamed_loras_available()):
+        return
+    if Q8_STREAM_MODE == "high" and not two_stage:
+        return
+    import mlx.core as mx
+    mx.set_cache_limit(0)
+    pipe.low_ram_streaming = True
+    if two_stage:
+        # The native strength-1 shortcut substitutes transformer-distilled.
+        # Keep the very same dev file and adapter as resident fusion instead.
+        from functools import partial
+        from weakref import proxy
+        pipe._swap_to_distilled_streamer = partial(_stream_q8_refine, proxy(pipe))
+
+
+def _stream_q8_refine(pipe):
+    """Use the engine's per-block apply_loras even at strength 1."""
+    from pathlib import Path
+    from ltx_core_mlx.loader.block_streaming import BlockLoraSource
+    from ltx_core_mlx.loader.sd_ops import LTXV_LORA_BLOCK_PREFIX, LTXV_LORA_COMFY_RENAMING_MAP
+    path = pipe._resolve_safetensors(pipe.model_dir, Path(pipe._distilled_lora).stem)
+    source = BlockLoraSource(path, block_prefix=LTXV_LORA_BLOCK_PREFIX,
+                             strength=pipe._distilled_lora_strength,
+                             sd_ops=LTXV_LORA_COMFY_RENAMING_MAP)
+    if not source.has_block(0):
+        raise RuntimeError("Missing first block of the second-stage adapter")
+    # BlockLoraSource skips everything outside transformer_blocks. The
+    # 2.5 adapter also changes the time embeddings and output projections.
+    # Apply those once to the resident portion, with the same key mapping
+    # and quantization arithmetic as TI2VidTwoStagesPipeline.
+    shared = {mapped: value for key, value in source._lora_data.items()
+              if (mapped := LTXV_LORA_COMFY_RENAMING_MAP.apply_to_key(key))
+              and not mapped.startswith(LTXV_LORA_BLOCK_PREFIX)}
+    if shared:
+        from mlx.utils import tree_flatten
+        from ltx_core_mlx.loader.fuse_loras import apply_loras
+        from ltx_core_mlx.loader.primitives import StateDict, LoraStateDictWithStrength
+        inner = pipe.dit.inner
+        weights = {k: v for k, v in tree_flatten(inner.parameters())
+                   if not k.startswith(LTXV_LORA_BLOCK_PREFIX)}
+        fused = apply_loras(StateDict(sd=weights, size=0, dtype=set()), [
+            LoraStateDictWithStrength(StateDict(sd=shared, size=0, dtype=set()), source.strength)
+        ])
+        inner.load_weights(list(fused.sd.items()), strict=False)
+    _evict_lora_after_use(source)
+    sources = object.__getattribute__(pipe.dit, "_lora_sources")
+    sources.append(source)
+
+
+def _evict_lora_after_use(source):
+    """Let each block's adapter matrices go once its weights are fused.
+
+    BlockLoraSource keeps one dict of every tensor in the adapter file and
+    never drops an entry, so each block's A/B pair stays in memory after its
+    first stage-2 bind. The LTX-2.5 distilled adapter is 8.3 GiB: by the
+    last block of the first stage-2 step all of it was held, which was the
+    whole jump from 2.06 to 10.49 GiB active (peak 15.14 GiB) in the 1024x576
+    High probe ramc-fit-b8b297d2997f. BlockStreamer already pops each block's
+    weights and re-maps the file for the next sweep; this does the same for
+    the adapter. Same tensors, same arithmetic, so the frames are unchanged.
+    """
+    import mlx.core as mx
+    original = source.get_block_lora_dict
+
+    def keys_of(idx):
+        return [key for slots in source._block_keys.get(idx, {}).values()
+                for key in slots.values()]
+
+    def get_block_lora_dict(idx):
+        keys = keys_of(idx)
+        if any(key not in source._lora_data for key in keys):
+            source._lora_data = mx.load(source._lora_path)   # lazy re-map
+        out = original(idx)
+        for key in keys:
+            source._lora_data.pop(key, None)
+        return out
+
+    # The shared (non-block) part is fused into the resident weights already.
+    blocks = {key for idx in source._block_keys for key in keys_of(idx)}
+    for key in [k for k in source._lora_data if k not in blocks]:
+        source._lora_data.pop(key, None)
+    source.get_block_lora_dict = get_block_lora_dict
+
+
 def _stream_for(loras) -> bool:
     """Whether a pipeline built for this job streams its transformer blocks.
 
@@ -143,6 +244,9 @@ MODEL_UPSCALE_ENABLED = os.environ.get("LTX_ENABLE_MODEL_UPSCALE", "").lower() i
 # auto-pick the streaming or full-decode path. Power users can set
 # LTX_VAE_STREAMING_THRESHOLD=N to override the cutoff.
 _USER_VAE_STREAMING_OVERRIDE = os.environ.get("LTX_VAE_STREAMING")
+_USER_DIT_CHUNK_OVERRIDE = os.environ.get("LTX_DIT_CHUNK_TOKENS")
+_USER_COMPACT_ADALN_OVERRIDE = os.environ.get("LTX_DIT_COMPACT_ADALN")
+_USER_VAE_EXACT_OVERRIDE = os.environ.get("LTX_VAE_EXACT_STREAM")
 
 
 def _log_memory_pressure() -> None:
@@ -726,6 +830,21 @@ def _apply_vae_streaming_decision(num_frames: int) -> None:
     else:
         # Long clip: let the patched decoder default ("auto") pick streaming.
         os.environ.pop("LTX_VAE_STREAMING", None)
+
+
+def _apply_hd16_chunk_policy(enabled: bool = False, *, streamed: bool) -> None:
+    """Opt into compact AdaLN, chunked DiT, and exact streaming VAE decode only
+    when the panel marks the job as a newly opened low-RAM cell (`low_ram_chunked`)
+    AND the actual pipeline instance streams (`pipe.low_ram_streaming`).
+    Jobs that already worked under v5.2.12 keep all three settings off ("0").
+    Explicit env overrides set at helper start time are always respected."""
+    needs_chunk = bool(enabled) and bool(streamed)
+    if _USER_DIT_CHUNK_OVERRIDE is None:
+        os.environ["LTX_DIT_CHUNK_TOKENS"] = "2048" if needs_chunk else "0"
+    if _USER_COMPACT_ADALN_OVERRIDE is None:
+        os.environ["LTX_DIT_COMPACT_ADALN"] = "1" if needs_chunk else "0"
+    if _USER_VAE_EXACT_OVERRIDE is None:
+        os.environ["LTX_VAE_EXACT_STREAM"] = "1" if needs_chunk else "0"
 
 
 def _source_fps(video_path: str, fallback=None) -> float:
@@ -1797,6 +1916,23 @@ def _install_decode_int32_guard() -> None:
     _DECODE_INT32_GUARD_INSTALLED = True
 
 
+def _decode_gave_up(message: str) -> None:
+    """The GPU stopped answering in the decode (ltx_lowram.DecodeWatch). The
+    stuck call cannot be cancelled in this process, so the helper ends. An
+    "exit" event, not "error": the panel then reaps this process before it
+    starts the next clip."""
+    emit({"event": "exit", "reason": message})
+    os._exit(70)
+
+
+def _install_decode_watch() -> None:
+    """5.2.19 (#2561, #2380): ffmpeg can no longer block on its own messages
+    during a slow decode, and a decode that stops moving is ended."""
+    import ltx_lowram as _lowram
+    _lowram.install_decode_watch(
+        lambda line: emit({"event": "log", "line": line}), _decode_gave_up)
+
+
 # NOTE — an earlier `_PostDecodeWatchdog` daemon-thread class lived
 # here. It cannot fire under the MLX/Metal post-decode hang: the
 # completion-handler chain blocks every Python thread's GIL access,
@@ -2792,6 +2928,7 @@ def get_pipe(kind: str, loras: list[dict] | None = None,
                     low_ram_streaming=_stream_for(loras),
                     dev_transformer=ext_dev,
                 )
+                _stream_q8(pipe, loras)
                 _attach_loras(pipe, loras)
                 _extend_pipe = pipe
                 _extend_lora_key = fp
@@ -3058,6 +3195,7 @@ def get_hq_pipe(model_dir: str, loras: list[dict] | None = None,
                 model_dir=model_dir, gemma_model_id=GEMMA_PATH, low_memory=LOW_MEMORY,
                 **hq_kwargs,
             )
+            _stream_q8(_hq_pipe, loras, two_stage=True)
             _attach_loras(_hq_pipe, loras)
             _hq_model_dir = model_dir
             _hq_lora_key = fp
@@ -3131,6 +3269,7 @@ def get_kf_pipe(model_dir: str, dev_transformer: str | None = None,
                 distilled_lora=lora_name,
                 distilled_lora_strength=1.0,
             )
+            _stream_q8(_kf_pipe, loras, two_stage=True)
             _attach_loras(_kf_pipe, loras)
             _kf_model_dir = model_dir
             _kf_weight_key = weight_key
@@ -3995,7 +4134,7 @@ def configure_acceleration(mode: str) -> str:
 # of letting it surface as an un-triageable TypeError mid-render.
 #
 # 2026-08-12: this is a FORK BUILD, not an upstream tag. The vendored checkout
-# is mrbizarro/ltx-2-mlx at the immutable tag `v0.14.19+ltx25.9` — v0.14.19 plus
+# is mrbizarro/ltx-2-mlx at the immutable tag `v0.14.19+ltx25.10` — v0.14.19 plus
 # the LTX-2.5 port (keyframe pos-emb, Gemma 4 tower, ancestral sampler). The
 # release segment stays 0.14.19 because that is genuinely what it branches from;
 # the `+ltx25.N` local segment is what makes the two distinguishable.
@@ -4020,7 +4159,7 @@ def configure_acceleration(mode: str) -> str:
 # — a skew gate blind to the one skew that mattered. Bumping the pin here
 # without bumping the packages (or the reverse) puts it back into permanent
 # SKEW warnings, so the two move together or not at all.
-_LTX_EXPECTED_VERSION = "0.14.19+ltx25.9"
+_LTX_EXPECTED_VERSION = "0.14.19+ltx25.10"
 
 
 def _detect_ltx_version() -> dict:
@@ -4148,9 +4287,9 @@ emit({"event": "log",
 # `off` to restore MLX's machine-sized default (the pre-policy behaviour).
 # Unset / empty / `auto` runs the policy. An unparseable value runs the policy
 # rather than failing a render over a typo in an env var.
-MLX_CACHE_RAM_DIVISOR = 8
-MLX_CACHE_FLOOR_BYTES = 2 * 1024**3
-MLX_CACHE_CEIL_BYTES = 8 * 1024**3
+MLX_CACHE_RAM_DIVISOR = ram_setting("ltx.cache_ceil", "divisor")
+MLX_CACHE_FLOOR_BYTES = ram_limit("ltx.cache_floor") * 1024**3
+MLX_CACHE_CEIL_BYTES = ram_limit("ltx.cache_ceil") * 1024**3
 
 
 def mlx_cache_limit_bytes(total_ram_bytes: int, override: str | None = None) -> int | None:
@@ -4174,7 +4313,15 @@ def mlx_cache_limit_bytes(total_ram_bytes: int, override: str | None = None) -> 
     if total_ram_bytes <= 0:
         # sysctl failed. Take the smallest cap rather than the machine's.
         return MLX_CACHE_FLOOR_BYTES
-    return max(MLX_CACHE_FLOOR_BYTES,
+    floor = MLX_CACHE_FLOOR_BYTES
+    if total_ram_bytes < 12 * 1024**3:
+        try:
+            from ram_limits import eight_gb_enabled
+            if eight_gb_enabled():
+                floor = min(floor, 1 * 1024**3)
+        except Exception:
+            pass
+    return max(floor,
                min(MLX_CACHE_CEIL_BYTES, int(total_ram_bytes) // MLX_CACHE_RAM_DIVISOR))
 
 
@@ -4412,7 +4559,13 @@ def _restore_plain_request_if_unaccepted(msg, p: dict, kwargs: dict, *, pipe=Non
     plain_pol = str(plain_p.get("memory_policy") or "").strip().lower()
     plain_full = plain_p.get("vae_full_decode_max_frames")
     nf = int(restored.get("num_frames") or plain_p.get("frames") or 0)
-    if plain_pol not in ("auto", "fast") or not isinstance(plain_full, int) or isinstance(plain_full, bool) or plain_full < nf:
+    if LOW_RAM_STREAM:
+        # Block-streamed (base-tier) helper: the Free path decides the decode from the frame
+        # count alone (_apply_vae_streaming_decision at the generate call). Its plain request
+        # always carries the base-tier "safe"/0 plan, so forcing streaming here gave a declined
+        # Pro 720p job a different decode from today's plain render. Resident Macs keep the careful rule below.
+        _apply_vae_streaming_decision(nf)
+    elif plain_pol not in ("auto", "fast") or not isinstance(plain_full, int) or isinstance(plain_full, bool) or plain_full < nf:
         os.environ["LTX_VAE_STREAMING"] = "1"
     else:
         _apply_vae_streaming_decision(nf)
@@ -4454,6 +4607,7 @@ for line in sys.__stdin__:
     # lane added tomorrow would otherwise inherit whatever the last job left.
     if isinstance(action, str) and action.startswith(("generate", "extend")):
         apply_mlx_cache_policy()
+        _apply_hd16_chunk_policy(False, streamed=False)
         # And the decoder's int32 cap (see _DECODE_MAX_ELEMENTS): once, for
         # every lane, before any of them can decode.
         try:
@@ -4461,6 +4615,11 @@ for line in sys.__stdin__:
         except Exception as _exc:                          # noqa: BLE001
             emit({"event": "log",
                   "line": f"vae-decode int32 guard NOT installed: {_exc}"})
+        try:
+            _install_decode_watch()
+        except Exception as _exc:                          # noqa: BLE001
+            emit({"event": "log",
+                  "line": f"vae-decode watch NOT installed: {_exc}"})
         # 4.19.10: the low-memory prompt encode, for every lane (the IC-LoRA
         # lanes build their pipelines without get_pipe). Inert off the
         # streamed path.
@@ -4555,6 +4714,10 @@ for line in sys.__stdin__:
             # generate() so it propagates through the whole chain (the patched
             # decode_and_stream reads os.environ at decode call time).
             _apply_vae_streaming_decision(kwargs["num_frames"])
+            _apply_hd16_chunk_policy(
+                bool(p.get("low_ram_chunked")),
+                streamed=bool(getattr(pipe, "low_ram_streaming", False)),
+            )
             # LIVE PREVIEW. Read-only: the thumbnail is a decode of the x0
             # estimate the denoise loop ALREADY HOLDS, so nothing is
             # recomputed, no scheduler is re-entered and no tensor the
@@ -4873,6 +5036,7 @@ for line in sys.__stdin__:
         continue
 
     if action == "retake_segment":
+        _apply_hd16_chunk_policy(False, streamed=False)
         # Segment Retake (VA-26): regenerate ONE interior stretch of a clip
         # while the rest is preserved — the engine's RetakePipeline.retake()
         # / retake_from_video(), already the Extend backend (`ExtendPipeline
@@ -5029,6 +5193,10 @@ for line in sys.__stdin__:
                                distilled_lora=p.get("distilled_lora"))
             # Y1.037: short-clip VAE-streaming opt-out (HQ T2V/I2V path).
             _apply_vae_streaming_decision(int(p["frames"]))
+            _apply_hd16_chunk_policy(
+                bool(p.get("low_ram_chunked")),
+                streamed=bool(getattr(pipe, "low_ram_streaming", False)),
+            )
             lp_kwargs: dict = {}
             # LIVE PREVIEW ON THE HQ LANE TOO — it was only ever built in the
             # `generate` branch. High advertises preview_every=2 in the quality
@@ -5079,8 +5247,9 @@ for line in sys.__stdin__:
                 # params with stg_blocks=[28] just below, which is what makes
                 # the knob actually do something on the HQ path.
                 stg_scale=float(p.get("stg_scale", 0.0)),
-                enable_teacache=bool(p.get("enable_teacache", True)),
-                teacache_thresh=float(p.get("teacache_thresh", 1.0)),
+                enable_teacache=(bool(p.get("enable_teacache", False))
+                                 and float(p.get("teacache_thresh", 0.0)) > 0.0),
+                teacache_thresh=max(0.0, float(p.get("teacache_thresh", 0.0))),
                 # Bongmath inner-loop cap (HQ res_2s sampler). Default 100
                 # matches upstream. Source: samplers.py:537 has a fixed
                 # `for _ in range(bongmath_max_iter)` with no early exit, so
@@ -5367,6 +5536,10 @@ for line in sys.__stdin__:
                                 dev_transformer=p.get("dev_transformer"),
                                 distilled_lora=p.get("distilled_lora"))
             _apply_vae_streaming_decision(num_frames)
+            _apply_hd16_chunk_policy(
+                bool(p.get("low_ram_chunked")),
+                streamed=bool(getattr(pipe, "low_ram_streaming", False)),
+            )
             kwargs = dict(
                 prompt=p["prompt"],
                 output_path=p["output_path"],
@@ -5508,6 +5681,10 @@ for line in sys.__stdin__:
             num_frames = int(p["frames"])
             pipe = get_a2v_distilled_pipe(model_dir, loras=p.get("loras") or [])
             _apply_vae_streaming_decision(num_frames)
+            _apply_hd16_chunk_policy(
+                bool(p.get("low_ram_chunked")),
+                streamed=bool(getattr(pipe, "low_ram_streaming", False)),
+            )
             kwargs = dict(
                 prompt=p["prompt"],
                 output_path=p["output_path"],
@@ -6016,6 +6193,7 @@ for line in sys.__stdin__:
                 pass
             pipe = ICLoraPipeline(model_dir=Path(model_dir), lora_paths=[],
                                   gemma_model_id=GEMMA_PATH, low_memory=LOW_MEMORY)
+            _stream_q8(pipe, [(lora, strength)])
             pipe._pending_loras = [(lora, strength)]
             _scale = read_lora_reference_downscale_factor(lora)
             if _scale != 1:

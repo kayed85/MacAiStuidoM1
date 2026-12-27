@@ -57,8 +57,10 @@ tier-aware default table.
 
 from __future__ import annotations
 
+from ram_limits import ram_limit
 import errno
 import json
+import math
 import os
 import random
 import re
@@ -113,6 +115,13 @@ def _clean_subprocess_env() -> dict:
     for key in list(env.keys()):
         if key.startswith("Malloc"):
             del env[key]
+    # Small Macs (<= image.no_cache_max_ram_gb): MLX buffer cache off in every image worker
+    # we spawn, including scripts we do not own (H3 engine, Pro pack, HiDream lab, mflux).
+    try:
+        import image_cache_policy
+        image_cache_policy.child_env(env)
+    except Exception:  # noqa: BLE001 - the policy never blocks a render
+        pass
     return env
 
 
@@ -563,7 +572,7 @@ class ImageEngineConfig:
     mflux_family: str = "auto"                      # "auto" or one of the family ids above
     mflux_base_model: str = ""                      # only needed when mflux_model is a path/HF id and family inference can't tell the architecture
     mflux_steps: int = 4                            # Lightning 4-step default (was 0 = family default). The default Lightning LoRA below is distilled for 4 steps; the auto-promote in mlx_ltx_panel.py picks this up when promoting mock/legacy configs onto qwen_edit. Non-Lightning families ignore this and use the family default in MFLUX_FAMILY_DEFAULTS via the `eff_steps = config.mflux_steps if config.mflux_steps > 0 else ...` path in _generate_mflux — set this back to 0 to force the family default.
-    mflux_quantize: int = 6                         # 3 | 4 | 5 | 6 | 8 — Q6 is the Apple-Silicon community sweet spot (~4-6% quality loss vs full precision; Q4 is 8-12%). Draw Things uses Q6/Q5 by default. Q4 only matters on ≤16 GB Macs; on 64 GB M4 Max the speed gap is negligible and the quality jump is visible.
+    mflux_quantize: int | None = 6                         # 3 | 4 | 5 | 6 | 8 — Q6 is the Apple-Silicon community sweet spot (~4-6% quality loss vs full precision; Q4 is 8-12%). Draw Things uses Q6/Q5 by default. Q4 only matters on ≤16 GB Macs; on 64 GB M4 Max the speed gap is negligible and the quality jump is visible.
     mflux_guidance: float | None = None             # None = use family default (1.0 / 0.0 / 4.5 / 5.0 per family)
     # Ideogram 4 sampler preset. Only consumed by the `ideogram` family
     # (passed straight to `--preset`); ignored by every other mflux CLI.
@@ -695,6 +704,9 @@ class ImageEngineConfig:
     h3restyle_scale: float = 1.3      # adapter strength, measured 1.0-1.3
     h3restyle_steps: int = 16         # sigma points (15 forwards)
     h3restyle_mp: float = 1.0         # output megapixels at the content's shape
+    h3restyle_launcher: tuple = ()    # small-pack launcher args (ending in "--") on Compact/Smallest
+    h3restyle_low_memory: str = "off" # "on": text encoder and DiT stream (same picture, lower peak)
+    h3restyle_dit_resident_gb: float = 0.0  # low memory: GiB of DiT blocks kept loaded
 
     # Ming-Image-0.2-Design (inclusionAI, MIT, R&D L92): pure-MLX runner in Phosphene's own
     # scripts/ming_image/ package. Standard (~1 MP) or High (~4 MP), 12 steps, native RGBA PNG.
@@ -737,6 +749,11 @@ class ImageEngineConfig:
     ideogram46_compile_blocks: bool = False
     ideogram46_vae_tiling: str = "auto"
     ideogram46_ram_gb: float = 0.0
+    # How many times slower than the M4 Max the time tables were measured on this Mac's chip renders
+    # (mlx_ltx_panel.ideogram46_speed_factor); 1.0 = price as an M4 Max (the old behaviour).
+    ideogram46_speed_factor: float = 1.0
+    # Metal command-buffer size for the runner: "m1m2" (10/10 on M1/M2 GPUs), "short" (1/1) or "".
+    ideogram46_gpu_steps: str = ""
     measured_peak_gib: float = 0.0
 
     def to_public_dict(self) -> dict:
@@ -1898,10 +1915,16 @@ def _generate_mflux(prompt: str, n: int, width: int, height: int,
             "--steps", str(eff_steps),
             "--width", str(width),
             "--height", str(height),
-            "-q", str(config.mflux_quantize),
+            *(["-q", str(config.mflux_quantize)] if config.mflux_quantize else []),
             "--guidance", str(eff_guidance),
             "--seed", *[str(s) for s in seeds],
         ]
+        # RAM-rig verified (ramc-is2-zimage-1024-lowram-16gb-abc / 64gb-ctrl):
+        # `--low-ram` cuts Z-Image-Turbo 4-bit peak footprint from 12.02 GiB MLX
+        # (27.18 GiB cached on 64 GB) down to 6.37 GiB with bit-identical pixels
+        # (md5 7118c3ae303e) and zero speed penalty (54.3s vs 54.35s), unlocking 16 GB Macs.
+        if fam in ("z_image_turbo", "z_image"):
+            cmd.append("--low-ram")
     # Reference image input — three different argument shapes across
     # mflux's edit-flavored CLIs:
     #   qwen_edit  / flux2_edit  : --image-paths (plural, 1+ images)
@@ -2942,7 +2965,8 @@ _ph3image_pro_status = lambda: {"active": False}
 
 def ph3image_resident_headroom_gb(config):
     # Weights are already resident: reserve additional working space by canvas size.
-    return max(6.0, min(12.0, float(config.ph3image_mp) * 2.0))
+    work = float(config.ph3image_mp) * ram_limit("ph3.reuse_per_mp")
+    return max(ram_limit("ph3.reuse_min"), min(ram_limit("ph3.reuse_max"), work))
 
 
 # A private profile's metrics file keeps only what the Studio shows; the profile name stays
@@ -3061,9 +3085,9 @@ def _generate_ph3image(prompt: str, n: int, aspect: str, output_dir: Path, base_
         def memory_preflight(reusing):
             # Selection and admission share the worker mutex, so idle eviction
             # cannot turn a warm budget check into an unchecked cold load.
-            if hostinfo.total_ram_bytes() < 64 * 1024**3:
-                raise ph3_image_service.ResidencyUnavailable("Warm image retention needs 64 GB")
-            required = (ph3image_resident_headroom_gb(config) if reusing else 40) * 1024**3
+            if hostinfo.total_ram_bytes() < ram_limit("ph3.warm") * 1024**3:
+                raise ph3_image_service.ResidencyUnavailable(f"Warm image retention needs {ram_limit('ph3.warm')} GB")
+            required = (ph3image_resident_headroom_gb(config) if reusing else ram_limit("ph3.cold")) * 1024**3
             if hostinfo.available_bytes() < required:
                 raise ph3_image_service.ResidencyUnavailable("Not enough free memory for image retention")
         for index, request in enumerate(requests):
@@ -3075,7 +3099,7 @@ def _generate_ph3image(prompt: str, n: int, aspect: str, output_dir: Path, base_
             except ph3_image_service.ResidencyUnavailable:
                 # request() reaps the resident process before propagating admission
                 # failure. A staged image is still allowed if its smaller budget fits.
-                if hostinfo.available_bytes() < 26 * 1024**3:
+                if hostinfo.available_bytes() < ram_limit("ph3.batch") * 1024**3:
                     raise RuntimeError("P-H3-Image needs more free memory. Close other apps and retry.")
                 if on_log:
                     on_log("[p-h3-image] releasing warm models; rendering with staged memory")
@@ -3274,7 +3298,9 @@ def h3image_warm_ready(config: ImageEngineConfig) -> bool:
 
 def h3image_resident_headroom_gb(config: ImageEngineConfig) -> float:
     """Weights already resident: working space for one picture's forwards and decode, by canvas."""
-    return max(8.0, min(16.0, 6.0 + float(config.h3image_mp or 8.0) * 0.5))
+    work = float(config.h3image_mp or 8.0) * ram_limit("h3image.reuse_per_mp")
+    work += ram_limit("h3image.reuse_base")
+    return max(ram_limit("h3image.reuse_min"), min(ram_limit("h3image.reuse_max"), work))
 
 
 def h3image_cmd(config: ImageEngineConfig, script: str, *args) -> list:
@@ -3611,7 +3637,9 @@ def _generate_h3restyle(prompt: str, n: int, output_dir: Path, base_seed: int | 
         metrics = output_dir / f"cand_{i:02d}_h3restyle_{ts}.json"
         # Options first, then "--" and the prompt as data: a prompt that starts with "-" ("--watercolour")
         # must reach the runner as the prompt, not as an option (5.0.27 review).
-        cmd = [config.h3restyle_python_path, config.h3restyle_script_path, "-o", str(png),
+        low = ["--low-memory", "on", "--dit-resident-gb", f"{float(config.h3restyle_dit_resident_gb):g}"] \
+            if config.h3restyle_low_memory == "on" else []
+        cmd = [config.h3restyle_python_path, *config.h3restyle_launcher, config.h3restyle_script_path, *low, "-o", str(png),
                "--content", str(content), "--engine-root", config.h3restyle_engine_root,
                "--dit", config.h3restyle_dit, "--text-dir", config.h3restyle_text_dir,
                "--text-config", config.h3restyle_text_config, "--decoder", config.h3restyle_decoder,
@@ -3746,7 +3774,7 @@ def _generate_ming(prompt: str, n: int, aspect: str, output_dir: Path, base_seed
         # High (4 MP) does not keep the 16 GiB text model loaded: its last stage needs ~11 GiB more,
         # and both together are over the memory cap. Switching size restarts the worker once.
         keep_llm = (bool(config.ming_pro_keep_llm) and tier == "standard"
-                    and hostinfo.total_ram_bytes() >= 48 * 1024**3)
+                    and hostinfo.total_ram_bytes() >= ram_limit("ming.keep_text") * 1024**3)
         pro_cmd = [
             config.ming_python_path, "-c", _MING_PRO_BOOT, str(pro_script.parent),
             "--model", str(config.ming_model_dir),
@@ -3759,9 +3787,12 @@ def _generate_ming(prompt: str, n: int, aspect: str, output_dir: Path, base_seed
             pro_cmd += ["--wired-gb", f"{float(config.ming_wired_gb):.1f}"]
 
         def _ming_preflight(reusing: bool) -> None:
-            if hostinfo.total_ram_bytes() < 24 * 1024**3:
-                raise ming_image_service.ResidencyUnavailable("Faster Ming-Image needs a 24 GB Mac or more")
-            need_gb = (6.0 if reusing else (34.0 if keep_llm else 16.0)) + (4.0 if tier == "high" else 0.0)
+            if hostinfo.total_ram_bytes() < ram_limit("ming.pro") * 1024**3:
+                raise ming_image_service.ResidencyUnavailable(f"Faster Ming-Image needs a {ram_limit('ming.pro'):g} GB Mac or more")
+            need_gb = (ram_limit("ming.warm") if reusing else
+                       ram_limit("ming.cold_with_text") if keep_llm else ram_limit("ming.cold"))
+            if tier == "high":
+                need_gb += ram_limit("ming.high_extra")
             if hostinfo.available_bytes() < need_gb * 1024**3:
                 raise ming_image_service.ResidencyUnavailable("Not enough free memory for Faster Ming-Image")
 
@@ -3960,16 +3991,24 @@ def ideogram46_estimate_seconds(
     steps: int = 12,
     ram_gb: float | None = None,
     magic_prompt: bool = False,
+    ref_sizes: list[tuple[int, int]] | None = None,
+    speed_factor: float | None = None,
 ) -> float:
-    """Measured/advertised wall-time estimate (seconds) for an Ideogram 4.6 Dev render."""
+    """Measured/advertised wall-time estimate (seconds) for an Ideogram 4.6 Dev render.
+
+    ``speed_factor`` is how many times slower than the M4 Max the tables were measured on this Mac's
+    chip renders (None/1.0 = M4 Max).
+
+    ``ref_sizes`` (pixel sizes of the reference pictures) prices the references by the tokens they add
+    to every step; without it each reference adds a flat 44 %."""
     t = str(tier or "standard").strip().lower()
     if t not in ("standard", "high", "ultra"):
         t = "standard"
     ram = _ideogram46_host_ram_gb(ram_gb)
-    if ram <= 18.5:
+    if ram <= ram_limit("ideogram.full"):
         base = IDEOGRAM46_EST_ETA_16GB[t]
         ultra_16mp = IDEOGRAM46_16MP_EST_ETA["lowmem"]
-    elif ram <= 24.5:
+    elif ram <= ram_limit("ideogram.text"):
         base = IDEOGRAM46_EST_ETA_24GB[t]
         ultra_16mp = IDEOGRAM46_16MP_EST_ETA["lowmem"]
     else:
@@ -3995,9 +4034,70 @@ def ideogram46_estimate_seconds(
 
     step_scale = max(1, int(steps or 12)) / 12.0
     ref_scale = 1.0 + 0.44 * max(0, int(refs_count or 0))
-    per_image = base * step_scale * ref_scale
+    if ref_sizes:
+        ref_scale = max(ref_scale, _ideogram46_ref_cost_scale(t, a, ref_sizes))
+    per_image = base * step_scale * ref_scale * _ideogram46_speed(speed_factor)
     total = per_image * max(1, int(n or 1)) + (60.0 if magic_prompt else 0.0)
     return round(total, 1)
+
+
+def _ideogram46_speed(speed_factor: float | None) -> float:
+    try:
+        f = float(speed_factor) if speed_factor is not None else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+    return f if f > 0 else 1.0
+
+
+# Per-step cost of a sequence of L tokens, c(L) = L + L^2 / K. Reference pictures join the same sequence
+# at 32 px per token (pins.REF_GRID_PX), so a 12 MP phone photo adds ~11.8k tokens to a 4k-token Standard
+# canvas. Measured 12 Dec 2026 on M4 Max 64 GB, Standard 16:9, 5.2.6 + L357 runner (notes/fw-20261211-1843):
+#   no reference 6.49 s/step; 1 ref 1344x768 8.48 (x1.31, model x1.29);
+#   1 ref 4800x2700 = 12600 tokens 38.9 (x6.0, model x5.9); 2 refs 4800x2700 = 20480 tokens 62.0 (x9.6, model x10.4).
+# K = 25000 also matches the no-reference table above (Ultra 16:9 / Standard 15.4x measured, 15.9x model).
+# Fleet 11-12 Dec 2026 (fw-20261211-1843): the flat +44 % per reference kept such renders on a 600 s
+# deadline they cannot meet on most Macs ("warm worker timed out", also on 5.2.6).
+IDEOGRAM46_TOKEN_COST_K = 25_000.0
+
+
+def _ideogram46_token_cost(tokens: float) -> float:
+    return float(tokens) + float(tokens) ** 2 / IDEOGRAM46_TOKEN_COST_K
+
+
+def _ideogram46_ref_cost_scale(tier: str, aspect: str, ref_sizes: list[tuple[int, int]]) -> float:
+    """How much longer each step gets once the reference tokens join the output tokens (>= 1)."""
+    try:
+        from scripts.ideogram46 import pins as _i46_pins
+        a = aspect if aspect not in ("match", "auto", "") else "1:1"
+        w, h = _i46_pins.resolve_canvas(tier, a)
+        out_tok = (w // _i46_pins.OUTPUT_GRID_PX) * (h // _i46_pins.OUTPUT_GRID_PX)
+        try:
+            snapped = _i46_pins.check_reference_sizes([(int(rw), int(rh)) for rw, rh in ref_sizes])
+        except ValueError:
+            snapped = [_i46_pins.snap_reference_size(int(rw), int(rh)) for rw, rh in ref_sizes]
+        ref_tok = sum((rw // _i46_pins.REF_GRID_PX) * (rh // _i46_pins.REF_GRID_PX) for rw, rh in snapped)
+        ref_tok = min(ref_tok, _i46_pins.MAX_REF_TOKENS)
+        return max(1.0, _ideogram46_token_cost(out_tok + ref_tok) / _ideogram46_token_cost(out_tok))
+    except Exception:
+        return 1.0
+
+
+def ideogram46_ref_sizes(paths) -> list[tuple[int, int]]:
+    """Pixel sizes of reference pictures (header read only); unreadable files are skipped."""
+    sizes: list[tuple[int, int]] = []
+    for p in paths or []:
+        try:
+            from PIL import Image as _PILImage
+            with _PILImage.open(str(p)) as im:
+                sizes.append((int(im.size[0]), int(im.size[1])))
+        except Exception:
+            continue
+    return sizes
+
+
+def ideogram46_stall_seconds(deadline: float) -> float:
+    """How long a render past its estimate may stay silent before it counts as stuck."""
+    return round(max(300.0, float(deadline) / 4.0), 1)
 
 
 def ideogram46_timeout_seconds(
@@ -4009,8 +4109,15 @@ def ideogram46_timeout_seconds(
     steps: int = 12,
     ram_gb: float | None = None,
     magic_prompt: bool = False,
+    ref_sizes: list[tuple[int, int]] | None = None,
+    speed_factor: float | None = None,
 ) -> float:
-    """Render timeout scaled to the measured estimate for this size and Mac: >= estimate * 2 + 5 min."""
+    """Render timeout scaled to the measured estimate for this size and Mac: >= estimate * 2 + 5 min.
+
+    The tables are M4 Max times. Fleet 17-19 Dec 2026 (fw-20261219-0948): with no chip factor a base
+    M4 16 GB (fleet median 420 s against the 99 s Standard row) and an M1 16 GB (900 s) were stopped
+    at the 3x cap while still stepping ("still not finished after 2252 s", 9 failures on 3 Macs, 5.2.14).
+    A chip faster than the M4 Max never shortens the limit (factor floored at 1.0)."""
     est = ideogram46_estimate_seconds(
         tier,
         aspect=aspect,
@@ -4019,6 +4126,8 @@ def ideogram46_timeout_seconds(
         steps=steps,
         ram_gb=ram_gb,
         magic_prompt=magic_prompt,
+        ref_sizes=ref_sizes,
+        speed_factor=max(1.0, _ideogram46_speed(speed_factor)),
     )
     return round(max(est * 2.0 + 300.0, 600.0), 1)
 
@@ -4047,21 +4156,95 @@ def ideogram46_missing(config: ImageEngineConfig) -> list[str]:
     return missing
 
 
-def _ideogram46_plain_error(raw: str, rc: int | None = None) -> str:
+# Last native lines of a runner that died from a signal (SIGABRT = code -6). MLX throws its Metal
+# command-buffer errors on the completion queue, so Python never prints a traceback: the only trace is a
+# "libc++abi: terminating ... [METAL] Command buffer execution failed: ..." line on stderr. Fleet
+# 17-19 Dec 2026 (fw-20261219-0948): 13 "stopped unexpectedly (code -6)" failures on four 8 GB M1/M2
+# Macs, the reason dropped because only "[ideogram46] error" lines were kept.
+_IDEOGRAM46_WATCHDOG_MARKS = (
+    "kiogpucommandbuffercallbackerrortimeout", "caused gpu timeout error",
+    "impactinginteractivity", "impacting interactivity",
+)
+_IDEOGRAM46_OOM_MARKS = (
+    "out of memory", "kiogpucommandbuffercallbackerroroutofmemory", "insufficient memory",
+    "allocation failed", "metalalloc", "kioreturnnospace",
+)
+_IDEOGRAM46_ABORT_MARKS = ("libc++abi", "terminating due to uncaught exception", "[metal]", "abort()")
+_IDEOGRAM46_TOKENS_RE = re.compile(r"prompt has (\d+) tokens, exceeding limit (\d+)", re.I)
+
+
+def _ideogram46_abort_kind(text: str) -> str:
+    """'watchdog', 'oom', 'abort' (another native abort) or '' for a runner's output tail."""
+    low = (text or "").lower()
+    if any(k in low for k in _IDEOGRAM46_WATCHDOG_MARKS):
+        return "watchdog"
+    if any(k in low for k in _IDEOGRAM46_OOM_MARKS):
+        return "oom"
+    if any(k in low for k in _IDEOGRAM46_ABORT_MARKS):
+        return "abort"
+    return ""
+
+
+def _ideogram46_plain_error(raw: str, rc: int | None = None, *, tier: str = "") -> str:
     msg = (raw or "").strip()
     low = msg.lower()
-    if any(k in low for k in ("out of memory", "oom", "metal", "allocation failed", "insufficient memory")):
+    if rc is None:
+        m_rc = re.search(r"\(code (-?\d+)\)", msg)
+        rc = int(m_rc.group(1)) if m_rc else None
+    smaller = "use fewer or smaller reference pictures"
+    if str(tier or "").lower() in ("high", "ultra"):
+        smaller = "pick Standard (1 MP), " + smaller
+    m = _IDEOGRAM46_TOKENS_RE.search(msg)
+    if m:
+        have, limit = int(m.group(1)), int(m.group(2))
+        cut_words = max(10, int(math.ceil((have - limit) * 0.75 / 10.0)) * 10)
         return (
-            "Ideogram 4.6 Dev ran out of memory on this Mac. "
-            "Close other apps or pick Standard (1 MP) and try again."
+            f"This prompt is too long for Ideogram 4.6 Dev ({have} tokens; it reads at most {limit}, "
+            f"about {int(limit * 0.75)} words). Shorten it by about {cut_words} words"
+            " (or turn Magic Prompt off if it wrote the long version) and try again."
         )
+    kind = _ideogram46_abort_kind(msg)
+    if kind == "watchdog":
+        return (
+            "macOS stopped Ideogram 4.6 Dev because one GPU step took too long (its GPU watchdog; "
+            "this happens on M1 and M2 Macs and when memory is tight). Close other apps, "
+            + smaller + ", and try again."
+        )
+    # Only a real memory signature reads as memory: a Metal hang or internal error carries "[METAL]" too
+    # and used to be reported as out of memory (release review, 19 Dec 2026).
+    if kind == "oom" or re.search(r"\boom\b", low):
+        return (
+            "Ideogram 4.6 Dev ran out of memory on this Mac. Close other apps, "
+            + smaller + ", and try again."
+        )
+    if kind == "abort":
+        native = next((ln.strip() for ln in reversed(msg.splitlines()) if _ideogram46_abort_kind(ln)), "")
+        native = native.split("execution failed:", 1)[-1].strip() if "execution failed:" in native else native
+        if native and native.lower() not in ("abort()",):
+            return (
+                "Ideogram 4.6 Dev crashed inside the GPU engine (macOS ended it: " + native[-160:] + "). "
+                "Close other apps, " + smaller + ", and try again."
+            )
     if "reference picture" in low or "reference image" in low or "outside ideogram 4.6 limits" in low:
         return msg
+    if "timed out" in low or "took too long" in low:
+        why = msg.split(":", 1)[1].strip().rstrip(".") if ":" in msg else ""
+        return (
+            "Ideogram 4.6 Dev took too long and was stopped"
+            + (f" ({why})" if why else "")
+            + ". Try Standard size, fewer or smaller reference pictures, or close other apps."
+        )
     if "licence" in low or "license" in low:
         return "Accept the Ideogram 4.6 Dev licence first, then try again."
     if "not installed" in low or "no safetensors" in low or "missing" in low:
         return "Ideogram 4.6 Dev weights are missing or incomplete. Click Download or Resume next to Version."
-    if msg:
+    if rc in (-6, 134) and (kind == "abort" or not msg or "stopped (code" in low):
+        return (
+            "Ideogram 4.6 Dev crashed inside the GPU engine (macOS ended it, code -6) without saying why. "
+            "Close other apps, "
+            + smaller + ", and try again."
+        )
+    if msg and kind != "abort":
         return msg
     return f"Ideogram 4.6 Dev stopped unexpectedly (code {rc}). Try again or pick Standard (1 MP)."
 
@@ -4072,7 +4255,77 @@ def _ideogram46_env(config: ImageEngineConfig) -> dict[str, str]:
     prev_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{root}:{prev_pp}" if prev_pp else str(root)
     env["PYTHONUNBUFFERED"] = "1"
+    # Smaller Metal command buffers keep each one under macOS's GPU watchdog on M1/M2 GPUs; buffer
+    # boundaries change no kernel, so the picture is bit-identical (same 10/10 as the LTX helper,
+    # FLUX 3 and Qwen-Edit; GPU_STEPS_M1M2 in mlx_ltx_panel.py). A value the user set wins.
+    steps = IDEOGRAM46_GPU_STEPS.get(str(getattr(config, "ideogram46_gpu_steps", "") or ""))
+    for k, v in (steps or {}).items():
+        env.setdefault(k, v)
     return env
+
+
+IDEOGRAM46_GPU_STEPS = {
+    "m1m2": {"MLX_MAX_OPS_PER_BUFFER": "10", "MLX_MAX_MB_PER_BUFFER": "10"},
+    "short": {"MLX_MAX_OPS_PER_BUFFER": "1", "MLX_MAX_MB_PER_BUFFER": "1"},
+}
+
+
+def _ideogram46_run_once(cmd, env, deadline, stall_s, emit_line):
+    """Run the one-shot Ideogram runner once. Returns (rc, timed_out, last_error_line, output_tail)."""
+    import collections
+    import ideogram46_service as _i46svc
+
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        errors="replace", env=env, start_new_session=True,
+    )
+    _register_active_proc(proc)
+    timed_out = {"v": False, "why": ""}
+    last_err_line = ""
+    tail: collections.deque[str] = collections.deque(maxlen=12)
+    _t0 = time.monotonic()
+    _last = {"t": _t0}
+    _wd_stop = threading.Event()
+
+    def _watchdog():
+        # Same rule as the warm worker: past the estimate, only a silent or runaway render is stopped.
+        while not _wd_stop.wait(1.0):
+            now = time.monotonic()
+            why = _i46svc.deadline_verdict(
+                now - _t0, now - _last["t"], deadline,
+                stall_seconds=stall_s, hard_timeout=deadline * 3.0,
+            )
+            if why:
+                timed_out["v"], timed_out["why"] = True, why
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                return
+
+    wd = threading.Thread(target=_watchdog, daemon=True)
+    wd.start()
+    try:
+        if proc.stdout is not None:
+            for line in proc.stdout:
+                _last["t"] = time.monotonic()
+                line = line.rstrip()
+                if line:
+                    tail.append(line)
+                if "[ideogram46] error " in line:
+                    last_err_line = line.split("[ideogram46] error ", 1)[1].strip()
+                emit_line(line)
+        rc = proc.wait()
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        _wd_stop.set()
+        _unregister_active_proc(proc)
+        if proc.stdout is not None:
+            proc.stdout.close()
+    return rc, timed_out, last_err_line, "\n".join(tail)
 
 
 def _ideogram46_serve_cmd(config: ImageEngineConfig) -> list[str]:
@@ -4123,7 +4376,7 @@ def expand_ideogram46_magic_prompt(
     max_refs = max(0, int(getattr(config, "ideogram46_max_refs", 4)))
     used_refs = valid_refs[:max_refs]
     if used_refs and not getattr(config, "ideogram46_magic_refs_ok", True):
-        used_refs = []   # below 24 GB the picture reader does not fit (IDEOGRAM46_MAGIC_REFS_MIN_RAM_GB); expand from text
+        used_refs = []   # below ideogram.magic_refs (16 GB) the picture reader does not fit (IDEOGRAM46_MAGIC_REFS_MIN_RAM_GB); expand from text
     tier = str(config.ideogram46_tier or "standard").lower()
     if tier not in ("standard", "high", "ultra"):
         tier = "standard"
@@ -4248,7 +4501,7 @@ def _generate_ideogram46(
     if run_magic_prompt and used_refs and not getattr(config, "ideogram46_magic_refs_ok", True):
         run_magic_prompt = False
         if on_log:
-            on_log("[ideogram46] Magic Prompt with pictures needs a 24 GB Mac; running without it on this Mac.")
+            on_log(f"[ideogram46] Magic Prompt with pictures needs a {ram_limit('ideogram.magic_refs'):g} GB Mac; running without it on this Mac.")
 
     seeds = [
         (base_seed + i) if base_seed is not None else random.randint(0, 2**31 - 1)
@@ -4268,7 +4521,10 @@ def _generate_ideogram46(
             steps=int(config.ideogram46_steps or 12),
             ram_gb=(float(config.ideogram46_ram_gb) if getattr(config, "ideogram46_ram_gb", 0) > 0 else None),
             magic_prompt=run_magic_prompt,
+            ref_sizes=ideogram46_ref_sizes(used_refs),
+            speed_factor=float(getattr(config, "ideogram46_speed_factor", 1.0) or 1.0),
         )
+    stall_s = ideogram46_stall_seconds(deadline)
 
     def _emit_line(line: str) -> None:
         if "low_memory=" in line:
@@ -4331,7 +4587,7 @@ def _generate_ideogram46(
         }
 
         def _warm_preflight(reusing: bool) -> None:
-            min_avail_gb = 6.0 if reusing else 12.0
+            min_avail_gb = ram_limit("ideogram.reuse") if reusing else ram_limit("ideogram.cold")
             if hostinfo.available_bytes() < int(min_avail_gb * (1024 ** 3)):
                 raise ideogram46_service.ResidencyUnavailable("Not enough free memory for warm Ideogram 4.6 worker")
 
@@ -4339,8 +4595,15 @@ def _generate_ideogram46(
             mode_tag = f"edit, {len(used_refs)} ref(s)" if used_refs else tier
             on_log(f"[ideogram46] {n} image(s) (warm): {mode_tag} ({aspect}), seeds {seeds}")
         try:
+            # Add 10 min to the deadline on cold start: the warm worker subprocess must load
+            # the full Ideogram 4.6 transformer before it can render, and that load time is not
+            # included in ideogram46_timeout_seconds() (which estimates render time only).
+            # On warm restarts (worker already alive) the extra budget is not needed.
+            _cold_budget = 0.0 if ideogram46_service.WORKER.alive() else 600.0
             info = ideogram46_service.WORKER.request(
-                cmd, req, env, timeout=deadline,
+                cmd, req, env, timeout=deadline + _cold_budget,
+                stall_seconds=stall_s,
+                hard_timeout=deadline * 3.0 + _cold_budget,
                 on_log=_emit_line,
                 register=_register_active_proc,
                 unregister=_unregister_active_proc,
@@ -4354,7 +4617,7 @@ def _generate_ideogram46(
             # Propagate cancellation directly; otherwise fall through only on ResidencyUnavailable.
             if isinstance(exc, ImageJobCancelled) or "cancelled" in str(exc).lower():
                 raise ImageJobCancelled(str(exc)) from exc
-            raise RuntimeError(_ideogram46_plain_error(str(exc))) from exc
+            raise RuntimeError(_ideogram46_plain_error(str(exc), tier=tier)) from exc
     else:
         try:
             import ideogram46_service
@@ -4403,46 +4666,29 @@ def _generate_ideogram46(
             mode_tag = f"edit, {len(used_refs)} ref(s)" if used_refs else tier
             on_log(f"[ideogram46] {n} image(s): {mode_tag} ({aspect}), seeds {seeds}")
 
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            errors="replace", env=env, start_new_session=True,
-        )
-        _register_active_proc(proc)
-        timed_out = {"v": False}
-
-        def _kill():
-            timed_out["v"] = True
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-
-        wd = threading.Timer(deadline, _kill)
-        wd.daemon = True
-        wd.start()
-        try:
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    line = line.rstrip()
-                    if "[ideogram46] error " in line:
-                        last_err_line = line.split("[ideogram46] error ", 1)[1].strip()
-                    _emit_line(line)
-            rc = proc.wait()
-        except BaseException:
-            proc.kill()
-            proc.wait()
-            raise
-        finally:
-            wd.cancel()
-            _unregister_active_proc(proc)
-            if proc.stdout is not None:
-                proc.stdout.close()
-        if timed_out["v"]:
-            raise RuntimeError(f"Ideogram 4.6 Dev exceeded its {deadline:.0f}s deadline and was stopped.")
-        if rc in (-15, 143, -9, 137, -2, 130):
-            raise ImageJobCancelled(f"Ideogram 4.6 Dev cancelled by /stop (rc={rc})")
-        if rc != 0:
-            raise RuntimeError(_ideogram46_plain_error(last_err_line, rc))
+        run_env = env
+        for attempt in (0, 1):
+            rc, timed_out, last_err_line, tail = _ideogram46_run_once(
+                cmd, run_env, deadline, stall_s, _emit_line,
+            )
+            if timed_out["v"]:
+                raise RuntimeError(f"Ideogram 4.6 Dev took too long and was stopped: {timed_out['why']}.")
+            if rc in (-15, 143, -9, 137, -2, 130):
+                raise ImageJobCancelled(f"Ideogram 4.6 Dev cancelled by /stop (rc={rc})")
+            if rc == 0:
+                break
+            why = last_err_line or (tail if _ideogram46_abort_kind(tail) else "")
+            # A GPU-watchdog stop delivered nothing yet: run THAT job once more with one Metal op per
+            # command buffer (bit-identical picture), unless it already ran that way or the user set it.
+            # A value the user set for either knob is kept on the retry too (release review, 19 Dec 2026).
+            short = {k: v for k, v in IDEOGRAM46_GPU_STEPS["short"].items()
+                     if not os.environ.get(k) and (run_env.get(k) or "") != v}
+            if attempt == 0 and _ideogram46_abort_kind(tail) == "watchdog" and short:
+                if on_log:
+                    on_log("[ideogram46] macOS's GPU watchdog stopped the render; retrying once with shorter GPU steps")
+                run_env = dict(run_env, **short)
+                continue
+            raise RuntimeError(_ideogram46_plain_error(why, rc, tier=tier))
         for png in pngs:
             if not png.exists():
                 raise RuntimeError(f"Ideogram 4.6 Dev finished without writing {png.name}.")

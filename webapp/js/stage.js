@@ -154,7 +154,7 @@ function imgStudioUpdateValidity() {
   if (ph3Why) {
     invalidReason = ph3Why;
   } else if (eng.value === 'h3image_ultra_inline' && engInfo && engInfo.fits_mac === false) {
-    invalidReason = T('stage.ultra_needs_24gb', 'Ultra needs a Mac with 24 GB or more for now');
+    invalidReason = imageRamReason(engInfo, true);
   } else if (eng.value === 'h3image_ultra_inline' && engInfo && engInfo.pro_locked && engInfo.pro_reason === 'not_in_this_install') {
     invalidReason = T('stage.pro_update_ultra', 'Update Pro to turn on Ultra');
   } else if (eng.value === 'h3image_ultra_inline' && engInfo && engInfo.pro_locked) {
@@ -186,18 +186,24 @@ function imgStudioUpdateValidity() {
     // engine that actually does this.
     invalidReason = T('stage.this_engine_composes_against_a', 'This engine composes against a photo — drop one into a slot above, or pick FLUX.2, FLUX 3 or Ideogram 4 in Model (top of the column) to make a picture from words alone.');
   }
-  if (!invalidReason && flux3 && _IMG_HOST_RAM_GB < 32) {
+  // Below flux_large_gb the server shrinks a big preset to the measured 768x768 pixel budget in the
+  // same shape (flux3_engine.fit_size), so the size is a note, not a block (QA 13 Dec 2026).
+  let fluxSizeNote = '';
+  if (!invalidReason && flux3 && _IMG_HOST_RAM_GB < imageFluxLargeGb) {
     const aspect = (document.getElementById('imgStudioAspect') || {}).value || '';
-    if (!aspect.endsWith('s') || refsCount > 1) {
-      invalidReason = T('stage.on_a_24_gb_mac', 'On a 24 GB Mac, choose Q4, a small image size and at most one reference.');
+    if (!aspect.endsWith('s')) {
+      fluxSizeNote = T('stage.flux_small_size', 'On a Mac under {gb} GB, FLUX 3 keeps this shape and makes the picture a little smaller (up to 768 x 768 pixels in total).', {gb: imageFluxLargeGb});
     }
+  }
+  if (!invalidReason && flux3 && _IMG_HOST_RAM_GB < imageFluxMultiRefGb && refsCount > 1) {
+    invalidReason = T('stage.flux_one_ref', 'On a Mac under {gb} GB, FLUX 3 takes at most one reference.', {gb: imageFluxMultiRefGb});
   }
   // Non-blocking notice (does NOT disable Generate): Ideogram is text-only,
   // so a loaded reference is silently dropped unless the reference bridge is
   // on. Surface that trap with a way out (turn on the bridge, or switch to a
   // Reference Edit engine for a faithful pixel copy). Closes the silent-drop
   // trap flagged in the spec.
-  let softNotice = '';
+  let softNotice = fluxSizeNote;
   if (!invalidReason
       && eng.value === 'ideogram4_inline'
       && refsCount >= 1
@@ -237,7 +243,7 @@ function imgStudioUpdateValidity() {
       && typeof LAST_STATUS === 'object' && LAST_STATUS && LAST_STATUS.memory) {
     const mem = LAST_STATUS.memory;
     const freeGb = Math.max(0, (Number(mem.total_gb) || 0) - (Number(mem.used_gb) || 0));
-    if (freeGb < engInfo.ram_need_gb) {
+    if (freeGb < engInfo.ram_need_gb && document.getElementById('memoryForm')?.hidden !== false) {
       softNotice = `Heads up: this engine typically needs ~${engInfo.ram_need_gb.toFixed(0)} GB free, `
         + T('stage.and_only_gb_is_free', 'and only ~{v} GB is free right now. It may still work — Phosphene frees ', {v: freeGb.toFixed(1)})
         + T('stage.the_idle_video_engine_first', 'the idle video engine first — but closing other apps (browsers, another render) first is safer.');
@@ -262,7 +268,16 @@ function imgStudioUpdateValidity() {
           ? ' <button type="button" class="ghost-btn" style="margin-left:8px" onclick="h3FullInstallFromImage()">'
             + escapeHtml(T('stage.download_full_h3_btn', 'Download Full quality (~{dl} GB)', {dl: Math.round(fullUp.download_gb || 70)})) + '</button>'
           : '';
-        status.innerHTML = '<svg class="ph" aria-hidden="true" style="margin-right:4px;vertical-align:-2px"><use href="#ph-warning-fill"/></svg>' + escapeHtml(invalidReason) + fullBtn;
+        const fitChoice = (!fullBtn && engInfo && engInfo.fits_mac === false) ? _imgStudioBestFitOption() : null;
+        const fitBtn = fitChoice
+          ? ' <button type="button" class="ghost-btn" style="margin-left:8px" onclick="imgStudioSwitchToFit(\'' + escapeHtml(fitChoice.value) + '\')">'
+            + escapeHtml(T('stage.switch_to_fitting_engine', 'Switch to {name}', {name: fitChoice.label})) + '</button>'
+          : '';
+        if (fitChoice && _imgRamChoiceShown !== eng.value) {
+          _imgRamChoiceShown = eng.value;
+          try { if (typeof _uiEvent === 'function') _uiEvent('refusal_choice', {kind: 'image_ram_switch', action: 'shown', model: _imgChoiceModelSlug(fitChoice.value)}); } catch (_) {}
+        }
+        status.innerHTML = '<svg class="ph" aria-hidden="true" style="margin-right:4px;vertical-align:-2px"><use href="#ph-warning-fill"/></svg>' + escapeHtml(invalidReason) + fullBtn + fitBtn;
       } else if (softNotice) {
         status.innerHTML = '<svg class="ph" aria-hidden="true" style="margin-right:4px;vertical-align:-2px"><use href="#ph-warning-fill"/></svg>' + escapeHtml(softNotice);
       } else {
@@ -345,7 +360,7 @@ function h3UltraSyncNote() {
   const val = sel.value || '';
   if (val.startsWith('h3image') && u && u.fits_mac === false) {
     note.hidden = false;
-    note.textContent = T('stage.ultra_needs_24gb', 'Ultra needs a Mac with 24 GB or more for now');
+    note.textContent = imageRamReason(u, true);
     return;
   }
   if (val === 'h3image_ultra_inline' && u && u.pro_locked && u.pro_reason === 'not_in_this_install') {
@@ -805,6 +820,12 @@ function imgStudioUpdateRefWarning() {
 // successful Generate (in case the worker just downloaded weights).
 let _IMG_ENGINE_STATUS = {};   // engine_override -> {cached, download_gb, sec_per_image}
 let _IMG_HOST_RAM_GB = 0;
+let _IMG_EIGHT_GB = false;
+let imageMagicRefsGb = 16;
+let imageFluxLargeGb = 24;
+let imageFluxMultiRefGb = 32;
+
+
 
 // Memory fit (review 2026-09-02). The Studio's default engine holds ~24 GB
 // of weights; a fifth of the fleet has 24 GB or less and was offered it,
@@ -812,11 +833,72 @@ let _IMG_HOST_RAM_GB = 0;
 // can never fit this Mac stay listed — an honest offer — but disabled and
 // labelled with the Mac size that runs them; if the current pick is one
 // of them, the Studio moves to Auto (the 4B engine that fits everywhere).
+let _imgRamChoiceShown = '';
+function _stageEightGbEnabled() {
+  if (typeof LAST_STATUS !== 'undefined' && LAST_STATUS && typeof LAST_STATUS.eight_gb === 'boolean') {
+    return LAST_STATUS.eight_gb;
+  }
+  return !!_IMG_EIGHT_GB;
+}
+function _imgChoiceModelSlug(val) {
+  if (!val) return 'flux2';
+  if (val.startsWith('ideogram46')) return 'ideogram46';
+  if (val.startsWith('z_image')) return 'z_image';
+  if (val.startsWith('flux3')) return 'flux3';
+  return 'flux2';
+}
+function _imgStudioBestFitOption() {
+  const sel = document.getElementById('imgStudioEngine');
+  if (!sel) return null;
+  const hostRam = Number(_IMG_HOST_RAM_GB || 0);
+  const eightGb = _stageEightGbEnabled();
+  const prefer = (eightGb && hostRam > 0 && hostRam < 12)
+    ? ['ideogram46_inline']
+    : ['flux3_distilled_q4', 'auto', 'ideogram46_inline'];
+  const opts = Array.from(sel.options);
+  for (const val of prefer) {
+    const opt = opts.find(o => o.value === val && !o.disabled && o.dataset.alwaysHidden !== '1');
+    if (!opt) continue;
+    const info = _IMG_ENGINE_STATUS[val];
+    if (info && info.fits_mac === false) continue;
+    if (val === 'flux3_distilled_q4' && info && !info.cached) continue;
+    const label = val === 'ideogram46_inline' ? T('stage.engine_ideogram46', 'Ideogram 4.6')
+      : val === 'flux3_distilled_q4' ? T('stage.engine_flux3_q4', 'FLUX 3 Q4')
+      : T('stage.engine_flux2_4b', 'FLUX.2 [klein] 4B');
+    return {value: val, label};
+  }
+  const fallback = opts.find(o => !o.disabled && o.dataset.alwaysHidden !== '1'
+    && (_IMG_ENGINE_STATUS[o.value] || {}).fits_mac !== false
+    && o.value !== 'mock_inline'
+    && (!(hostRam > 0 && hostRam < 12) || o.value !== 'z_image_turbo_inline'));
+  return fallback ? {value: fallback.value, label: fallback.textContent.split(' (')[0]} : null;
+}
+function imgStudioSwitchToFit(engineVal) {
+  const sel = document.getElementById('imgStudioEngine');
+  if (!sel || !engineVal) return;
+  try { if (typeof _uiEvent === 'function') _uiEvent('refusal_choice', {kind: 'image_ram_switch', action: 'pressed', model: _imgChoiceModelSlug(engineVal)}); } catch (_) {}
+  sel.value = engineVal;
+  try { imgStudioRenderEnginePill(); } catch (_) {}
+  try { imgStudioUpdateEstimate(); } catch (_) {}
+  try { imgStudioUpdateValidity(); } catch (_) {}
+  try { if (typeof renderEngineSwitch === 'function') renderEngineSwitch(); } catch (_) {}
+}
 function imgStudioApplyMemoryFit() {
   const sel = document.getElementById('imgStudioEngine');
   if (!sel) return;
   let moved = false;
   let proMoved = '';
+  const hostRam = typeof _IMG_HOST_RAM_GB !== 'undefined' ? Number(_IMG_HOST_RAM_GB || 0) : 0;
+  const eightGb = typeof _stageEightGbEnabled === 'function' ? _stageEightGbEnabled() : false;
+  const fitTarget = () => {
+    if (!eightGb && hostRam > 0 && hostRam < 12) return 'auto';
+    const pick = typeof _imgStudioBestFitOption === 'function' ? _imgStudioBestFitOption() : null;
+    return pick ? pick.value : 'auto';
+  };
+  if (eightGb && hostRam > 0 && hostRam < 12 && sel.value === 'auto') {
+    const iOpt = Array.from(sel.options).find(o => o.value === 'ideogram46_inline' && !o.disabled);
+    if (iOpt) { sel.value = 'ideogram46_inline'; moved = true; }
+  }
   Array.from(sel.options).forEach(opt => {
     const info = _IMG_ENGINE_STATUS[opt.value];
     if (info && info.version_label) {
@@ -828,7 +910,7 @@ function imgStudioApplyMemoryFit() {
     if (info && info.pro) {
       // Ultra (24 MP, L30): check the 24 GB floor first so smaller Macs always see the plain 24 GB line.
       if (info.fits_mac === false) {
-        const ramMsg = T('stage.ultra_needs_24gb', 'Ultra needs a Mac with 24 GB or more for now');
+        const ramMsg = imageRamReason(info, true);
         opt.textContent = opt.textContent + ' — ' + ramMsg;
         opt.title = ramMsg;
         opt.disabled = true;
@@ -879,11 +961,11 @@ function imgStudioApplyMemoryFit() {
     if (!info || info.fits_mac !== false) return;
     if (!opt.dataset.ramTagged) {
       opt.dataset.ramTagged = '1';
-      opt.textContent = opt.textContent + T('stage.needs_a', ' — needs a ') + info.mac_gb_needed + T('stage.gb_mac', ' GB Mac');
+      opt.textContent = opt.textContent + ' — ' + imageRamReason(info);
     }
-    if (info.fit_reason) opt.title = info.fit_reason;
+    opt.title = info.fit_reason || imageRamReason(info);
     opt.disabled = true;
-    if (opt.selected) { sel.value = 'auto'; moved = true; }
+    if (opt.selected) { sel.value = fitTarget(); moved = true; }
   });
   if (proMoved && !moved) {
     try { phosToast && phosToast(T('stage.moved_to_free_size', '{name} is part of Pro. Switched to the largest Free size.', {name: proMoved})); } catch (_) {}
@@ -892,13 +974,24 @@ function imgStudioApplyMemoryFit() {
     try { imgStudioUpdateEstimate(); } catch (_) {}
   }
   if (moved) {
-    try { phosToast && phosToast(T('stage.that_image_engine_needs_more', 'That image engine needs more memory than this Mac has — switched to Auto, which fits here.')); } catch (_) {}
+    try { phosToast && phosToast(T('stage.that_image_engine_needs_more_fit', 'That picture model needs more memory than this Mac has. Switched to one that fits here.')); } catch (_) {}
     try { imgStudioRenderEnginePill(); } catch (_) {}
     try { imgStudioUpdateEstimate(); } catch (_) {}
     try { ideoSyncVisibility && ideoSyncVisibility(); } catch (_) {}
   }
   try { h3UltraSyncNote(); } catch (_) {}
   try { if (typeof proMarksApply === 'function') proMarksApply(); } catch (_) {}
+}
+
+function imageRamReason(info, ultra = false) {
+  const gb = info.mac_gb_needed;
+  if (!gb) return T('stage.ram_unknown', 'Needs more memory than this Mac has');
+  if (ultra && !info.ram_measured) {
+    return T('stage.ultra_ram', 'Ultra needs a Mac with {gb} GB or more for now', {gb});
+  }
+  return info.ram_measured
+    ? T('stage.ram_measured', 'Needs a {gb} GB Mac, measured', {gb})
+    : T('stage.ram_required', 'Needs a {gb} GB Mac', {gb});
 }
 
 // The last /image/engine_status answer, for the modules that decide an
@@ -915,6 +1008,10 @@ async function imgStudioRefreshEngineStatus() {
     (j.engines || []).forEach(e => { map[e.engine] = e; });
     _IMG_ENGINE_STATUS = map;
     _IMG_HOST_RAM_GB = Number(j.host_ram_gb || 0);
+    _IMG_EIGHT_GB = !!j.eight_gb;
+    imageMagicRefsGb = Number(j.magic_refs_gb || imageMagicRefsGb);
+    imageFluxLargeGb = Number(j.flux_large_gb || imageFluxLargeGb);
+    imageFluxMultiRefGb = Number(j.flux_multi_ref_gb || imageFluxMultiRefGb);
     imgStudioApplyMemoryFit();
   } catch (e) {
     // Silent — pill falls back to "unknown" (dim ellipsis).
@@ -3295,7 +3392,7 @@ function ideoOnKeyDown(ev){
   });
 })();
 
-async function imgStudioGenerate() {
+async function imgStudioGenerate(opts) {
   if (IMG_STUDIO.busy) return;
   const engineVal = document.getElementById('imgStudioEngine').value;
   // ----- Ideogram 4 prompt source -----
@@ -3443,6 +3540,7 @@ async function imgStudioGenerate() {
     // mode left in _activeLoras.
     const slim = (typeof imageLorasForSubmit === 'function') ? imageLorasForSubmit() : [];
     if (slim.length) fd.set('loras', JSON.stringify(slim));
+    if (opts && opts.source) fd.set('source', String(opts.source));
     const r = await fetch('/queue/add', { method: 'POST', body: fd });
     if (!r.ok) {
       // A refusal (400 input_missing, ...) carries its reason - show it, not
@@ -3478,6 +3576,22 @@ async function imgStudioGenerate() {
       if (j && j.code === 'pack_missing' && j.what === 'h3_text_encoder'
           && typeof _h3TextEncoderOfferModal === 'function' && _h3TextEncoderOfferModal(why, j)) {
         document.getElementById('imgStudioStatus').textContent = why;
+        return;
+      }
+      // Picture engine does not fit this Mac: offer a 1-click switch to one that does.
+      if (j && j.code === 'image_ram') {
+        const fitChoice = _imgStudioBestFitOption();
+        const stEl = document.getElementById('imgStudioStatus');
+        if (stEl) {
+          const btnHtml = fitChoice
+            ? ' <button type="button" class="ghost-btn" style="margin-left:8px" onclick="imgStudioSwitchToFit(\'' + escapeHtml(fitChoice.value) + '\')">'
+              + escapeHtml(T('stage.switch_to_fitting_engine', 'Switch to {name}', {name: fitChoice.label})) + '</button>'
+            : '';
+          stEl.innerHTML = escapeHtml(why) + btnHtml;
+        }
+        if (fitChoice) {
+          try { if (typeof _uiEvent === 'function') _uiEvent('refusal_choice', {kind: 'image_ram_switch', action: 'shown', model: _imgChoiceModelSlug(fitChoice.value)}); } catch (_) {}
+        }
         return;
       }
       throw new Error(why);
@@ -4096,15 +4210,15 @@ function i46cApplyChrome() {
   const sb = _i46$('imgStudioIdeo46Snapback');
   const note = _i46$('i46cMagicNote');
   if (on) {
-    // Magic Prompt with pictures needs IDEOGRAM46_MAGIC_REFS_MIN_RAM_GB (24 GB, RAM rig 10 Dec 2026); below it the canvas runs without it.
-    const refsOk = !(typeof _IMG_HOST_RAM_GB === 'number' && _IMG_HOST_RAM_GB > 0 && _IMG_HOST_RAM_GB < 24);
+    // Magic Prompt with pictures needs IDEOGRAM46_MAGIC_REFS_MIN_RAM_GB (16 GB, RAM rig 10 Dec 2026); below it the canvas runs without it.
+    const refsOk = !(typeof _IMG_HOST_RAM_GB === 'number' && _IMG_HOST_RAM_GB > 0 && _IMG_HOST_RAM_GB < imageMagicRefsGb);
     if (mp) { if (I46C._magicSaved == null) I46C._magicSaved = mp.checked; mp.checked = refsOk; mp.disabled = true; }
     // Snapback does not apply to a canvas job: show it off and locked, and keep the person's own
     // choice to put back (review finding 4, 10 Dec 2026: it used to stay off for every later picture).
     if (sb) { if (I46C._snapSaved == null) I46C._snapSaved = sb.checked; sb.checked = false; sb.disabled = true; }
     if (note) { note.hidden = false; note.textContent = refsOk
       ? T('i46c.magic_always_on', 'Magic Prompt is always on for the canvas: it reads your arrangement and writes the instructions.')
-      : T('i46c.magic_off_small_mac', 'Magic Prompt needs a 24 GB Mac to read pictures, so the canvas runs without it here. Describe the scene you want in the prompt.'); }
+      : T('i46c.magic_ram', 'Magic Prompt needs a {gb} GB Mac to read pictures. Describe the scene in the prompt instead.', {gb: imageMagicRefsGb}); }
   } else {
     if (mp && I46C._magicSaved != null) { mp.checked = I46C._magicSaved; I46C._magicSaved = null; }
     if (mp) mp.disabled = false;
@@ -4212,7 +4326,7 @@ Object.assign(globalThis, {
   i46cSync, i46cApplyChrome, i46cFit, i46cLayerCount, i46cAddPath, i46cChanged, i46cInit,
   imgStudioUpdateValidity, imgStudioWireRefSlots, imgStudioRenderSlot, imgStudioUpdateRefWarning,
   imgStudioRefreshEngineStatus, imgStudioEngineStatus, ideoUpdateSetupNote, imgStudioUpdateEstimate, imgStudioRefreshRecent,
-  imgStudioOnPillClick, ideoInLayout, stageSetMode, ideoSyncStage,
+  imgStudioOnPillClick, imageRamReason, ideoInLayout, stageSetMode, ideoSyncStage,
   ideoSyncVisibility, ideoSyncRefBridge, ideoSetMode, ideoApplyAspect,
   ideoSetRender, ideoUndo, ideoInsertBox, ideoUpdateSel,
   ideoSetSelType, ideoDeleteSel, ideoRender, ideoAddImagePaletteColor,
@@ -4221,7 +4335,7 @@ Object.assign(globalThis, {
   // inline-handler targets: generated markup resolves these through the
   // global scope (the v4.9.0 regression, PR #69)
   imgStudioClearRef, openExternal,
-  imgStudioEditPicture, imgStudioSyncAspect,
+  imgStudioEditPicture, imgStudioSyncAspect, imgStudioSwitchToFit, _imgStudioBestFitOption,
   mingDesignEnhance, mingDesignUndo, h3FullInstallFromImage, h3UltraUpdateProOffer, h3UltraSyncNote,
   h3ImageSkinChanged, h3ImageSkinSyncFromSettings, h3ImageSkinPref,
   ideogram46StopDownload, ideogram46MagicToggle, ideogram46DraftToggle, ideogram46UseExample, ideogram46PreviewMagicPrompt, ideogram46ClearMagicText,

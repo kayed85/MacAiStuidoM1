@@ -17,6 +17,7 @@ Measured (R&D, 17 Nov 2026, M4 Max 64 GB): see research/lab/h3-refs.md in the pr
 """
 from __future__ import annotations
 
+from ram_limits import ram_limit
 import hashlib
 import json
 import math
@@ -28,6 +29,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -61,10 +63,9 @@ SOURCE_DIRNAME = "h3-ref2va-source"
 DISK_NEED_GB = 66.0
 # The adapter alone (the model already built): the download plus its re-laid copy, with room.
 ADAPTER_ONLY_NEED_GB = 2.8
-# Memory floor until a smaller Mac is measured: the reference pack is the 8-bit model (about 20 GB of
-# weights) and a 5 s Standard clip peaked at 27 GB on a 64 GB Mac (17 Nov 2026). The add-on may name
-# its own floor (`min_ram_gb`) once a 16/24 GB proof exists; the Studio never goes below what it names.
-MIN_RAM_GB = 32.0
+# The smaller simulated Mac paged out reserved memory on the repeat run.
+# Keep one minimum for every picture count and for saved voices.
+MIN_RAM_GB = ram_limit("h3.references")
 # What the add-on is expected to name, for the explanation shown BEFORE the download starts.
 DOWNLOAD_GB_DEFAULT = 42.8
 KEEP_GB_DEFAULT = 22.5
@@ -96,17 +97,82 @@ def spec_ok(spec) -> bool:
     return isinstance(spec.get("argv"), list)
 
 
+# 27 Dec 2026 (#2807): DeepBeepMeep/MiniMax-H3 Ref2VA returns HTTP 403 on cdn-lfs.
+# FenomAI/Minimax-H3-WAN2GP carries the verified byte-identical file (same 41,399,442,656 bytes
+# and sha256 608055a84a9a4deab203bcd3646c8b7e0a9bcd4c2daf876fefedd2ba69e0758a). Keyed by exact
+# sha256 so even an older cached Pro pack automatically prefers the working mirror first.
+_KNOWN_MIRRORS: dict[str, tuple[dict, ...]] = {
+    "608055a84a9a4deab203bcd3646c8b7e0a9bcd4c2daf876fefedd2ba69e0758a": (
+        {
+            "repo": "FenomAI/Minimax-H3-WAN2GP",
+            "revision": "fb29887d76e0697520172d2be77c704b39fdbf25",
+            "file": "MiniMax-H3-Ref2VA-pruned_bf16.safetensors",
+        },
+    ),
+}
+_KNOWN_403_REPOS = frozenset({"DeepBeepMeep/MiniMax-H3"})
+
+
 def _url(part: dict) -> str:
     return f"https://huggingface.co/{part['repo']}/resolve/{part['revision']}/{part['file']}"
+
+
+def _source_candidates(part: dict) -> list[dict]:
+    """Ordered list of {repo, revision, file} mirrors for `part` (primary + explicit fallbacks + known healthy mirrors)."""
+    primary = {"repo": part["repo"], "revision": part["revision"], "file": part["file"]}
+    explicit = [
+        {"repo": fb["repo"], "revision": fb["revision"], "file": fb.get("file") or part["file"]}
+        for fb in (part.get("fallbacks") or [])
+        if isinstance(fb, dict) and fb.get("repo") and fb.get("revision")
+    ]
+    known = list(_KNOWN_MIRRORS.get(str(part.get("sha256") or ""), ()))
+    # If an older Pro pack still names a known-403 primary repo, promote the verified healthy mirror first.
+    raw = (known + [primary] + explicit) if part.get("repo") in _KNOWN_403_REPOS else ([primary] + explicit + known)
+    seen: set[tuple[str, str, str]] = set()
+    out: list[dict] = []
+    for cand in raw:
+        key = (str(cand["repo"]), str(cand["revision"]), str(cand["file"]))
+        if key not in seen:
+            seen.add(key)
+            out.append(cand)
+    return out
 
 
 # ---- where it lives ----------------------------------------------------------------------------
 
 def min_ram_gb(spec) -> float:
     try:
-        return max(16.0, float((spec or {}).get("min_ram_gb") or MIN_RAM_GB))
+        return max(MIN_RAM_GB, float((spec or {}).get("min_ram_gb") or 0))
     except (TypeError, ValueError):
         return MIN_RAM_GB
+
+
+def ram_fits(ram_gb, floor) -> bool:
+    return ram_gb is None or float(ram_gb) + 0.5 >= floor
+
+
+def selection_refusal(spec, params, ram_gb) -> dict | None:
+    floor = min_ram_gb(spec)
+    if not ram_fits(ram_gb, floor):
+        message = (f"{NAME} needs a Mac with {floor:g} GB of memory or more; this Mac has {ram_gb:.0f} GB. "
+                   "Switch References off to render with Face to keep.")
+        return {"code": "h3_refs_ram", "reason": "ram", "min_ram_gb": floor, "ram_gb": ram_gb, "error": message}
+    if params is None:  # Setup and readiness have no picture selection yet.
+        return None
+    slots = [str(params.get(key) or "").strip() for key in ("h3_reference", "h3_reference2", "h3_reference3")]
+    pictures = sum(bool(path) for path in slots)
+    if not pictures:
+        return {"code": "h3_refs_pictures", "error": f"{NAME} needs at least one picture."}
+    if not slots[0]:
+        return {"code": "h3_refs_pictures",
+                "error": "Picture 1 is empty. Put your first picture in Picture 1 before generating."}
+    if slots[2] and not slots[1]:
+        return {"code": "h3_refs_pictures", "reason": "gap",
+                "error": "Move Picture 3 to Picture 2 and update the prompt."}
+    voice = params.get("voice_route") == "h3_reference"
+    if pictures + int(voice) > int((spec or {}).get("max_pictures") or MAX_PICTURES):
+        return {"code": "h3_refs_pictures", "error": "Too many reference pictures. Remove one picture."}
+    return None
 
 
 def plan(models_root, spec, free_gb=None, ram_gb=None) -> dict:
@@ -134,13 +200,16 @@ def plan(models_root, spec, free_gb=None, ram_gb=None) -> dict:
     need_gb = ((1.0 if adapter_have else ADAPTER_ONLY_NEED_GB) if built
                else max(1.0, DISK_NEED_GB - have_gb))
     floor = min_ram_gb(spec)
+    fits = ram_fits(ram_gb, floor)
     return {
         "download_gb": round(download_gb, 1), "keep_gb": round(keep_gb, 1),
         "disk_need_gb": round(need_gb), "have_gb": round(have_gb, 1),
         "free_gb": None if free_gb is None else round(float(free_gb)),
         "disk_ok": free_gb is None or float(free_gb) >= need_gb,
         "min_ram_gb": int(floor), "ram_gb": None if ram_gb is None else round(float(ram_gb)),
-        "ram_ok": ram_gb is None or float(ram_gb) + 0.5 >= floor,
+        "ram_ok": fits,
+        "multi_picture_min_ram_gb": int(floor), "multi_picture_ram_ok": fits,
+        "voice_min_ram_gb": int(floor), "voice_ram_ok": fits,
     }
 
 
@@ -300,7 +369,7 @@ def _sha256(path: Path) -> str:
 
 
 def _download(part: dict, dest: Path, stop: threading.Event | None = None) -> None:
-    """Fetch one pinned file (resuming a partial), then check its size and sha256."""
+    """Fetch one pinned file (resuming a partial, falling back across verified mirrors), then check its size and sha256."""
     total = int(part["bytes"])
     have = dest.stat().st_size if dest.is_file() else 0
     if have > total:
@@ -308,24 +377,43 @@ def _download(part: dict, dest: Path, stop: threading.Event | None = None) -> No
         have = 0
     _set(mb=have >> 20, total_mb=total >> 20)
     if have < total:
-        headers = {"User-Agent": "Phosphene"}
-        if have:
-            headers["Range"] = f"bytes={have}-"
-        req = urllib.request.Request(_url(part), headers=headers)
-        with _hf_urlopen(req, 60) as resp, open(dest, "ab" if have else "wb") as fh:
-            if have and resp.status != 206:
-                fh.seek(0)
-                fh.truncate()
+        candidates = _source_candidates(part)
+        last_exc: Exception | None = None
+        for idx, cand in enumerate(candidates):
+            have = dest.stat().st_size if dest.is_file() else 0
+            if have > total:
+                dest.unlink()
                 have = 0
-            while True:
-                if stop is not None and stop.is_set():
-                    raise RuntimeError("stopped")
-                chunk = resp.read(4 << 20)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                have += len(chunk)
-                _set(mb=have >> 20)
+            headers = {"User-Agent": "Phosphene"}
+            if have:
+                headers["Range"] = f"bytes={have}-"
+            req = urllib.request.Request(_url(cand), headers=headers)
+            try:
+                with _hf_urlopen(req, 60) as resp, open(dest, "ab" if have else "wb") as fh:
+                    if have and resp.status != 206:
+                        fh.seek(0)
+                        fh.truncate()
+                        have = 0
+                    while True:
+                        if stop is not None and stop.is_set():
+                            raise RuntimeError("stopped")
+                        chunk = resp.read(4 << 20)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        have += len(chunk)
+                        _set(mb=have >> 20)
+                last_exc = None
+                break
+            except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
+                if getattr(exc, "errno", None) == 28:  # ENOSPC: don't mask disk full with fallback
+                    raise
+                last_exc = exc
+                if idx + 1 < len(candidates):
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
     if dest.stat().st_size != total:
         raise RuntimeError(f"the download stopped at {dest.stat().st_size / 1e9:.1f} of {total / 1e9:.1f} GB. "
                            "What arrived is kept: Get References again carries on from there.")
@@ -541,7 +629,10 @@ def build(models_root: Path, spec: dict, h3_root: Path, python: Path, push=print
             _set(step="build")
         push("[h3-refs] building the 8-bit model on this Mac (about 5-10 minutes)")
         shutil.rmtree(tmp, ignore_errors=True)
-        r = run([str(python), str(Path(h3_root) / "scripts" / "quantize_stream.py"),
+        # Validate one shard at a time after the converter releases its source and probe.
+        validator = Path(__file__).parent / "scripts" / "h3_refs_validate.py"
+        converter = Path(h3_root) / "scripts" / "quantize_stream.py"
+        r = run([str(python), str(validator), str(converter),
                  "--src", str(src), "--out", str(tmp)], cwd=str(h3_root),
                 pidfile=models_root / BUILD_PIDFILE)
         if getattr(r, "returncode", 1) != 0:
@@ -602,7 +693,13 @@ def start(models_root, spec, h3_root, python, push=print, free_gb=None, ram_gb=N
             _set(status="done", step="ready")
         except Exception as exc:  # noqa: BLE001 - the panel shows it and offers Try again
             msg = str(exc)
-            if isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:   # ENOSPC
+            if isinstance(exc, urllib.error.HTTPError):
+                # HTTPError inherits from URLError -> OSError; surface HTTP 403/404 honestly
+                # instead of masking it as a dropped connection (#2807).
+                reason = f" ({exc.reason})" if getattr(exc, "reason", None) else ""
+                msg = (f"the download was rejected by the publisher (HTTP {exc.code}{reason}). "
+                       "Check for a Phosphene update, then try Get References again.")
+            elif isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:   # ENOSPC
                 msg = ("the models disk filled up. What arrived is kept: free some space, then Get "
                        "References again carries on from there.")
             elif isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):

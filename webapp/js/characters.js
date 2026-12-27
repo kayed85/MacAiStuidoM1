@@ -29,7 +29,7 @@ function musicComposeActive() {
 function musicInit() {
   try { audioModeChoice = localStorage.getItem('phos_audio_mode'); } catch (_) {}
   if (!['compose', 'drive', 'speech'].includes(audioModeChoice)) audioModeChoice = null;
-  updateMusicAvailability({ music: BOOT.music, music_install: BOOT.music_install });
+  updateMusicAvailability({ ace_music: BOOT.ace_music, music: BOOT.music, music_install: BOOT.music_install });
 }
 // The install task's last snapshot (/status.music_install), and whether this
 // tab watched it run — "done" only earns a toast when we saw it happen.
@@ -69,7 +69,8 @@ function updateMusicAvailability(s) {
   // Not installed: the form stays visible (so you can see what you are
   // installing) but greyed, and the install panel sits on top of it.
   const pane = document.getElementById('musicComposePane');
-  if (pane) pane.classList.toggle('music-locked', !ready);
+  if (typeof aceRefresh === 'function') aceRefresh(s?.ace_music);
+  if (pane) pane.classList.toggle('music-locked', !ready && !window.aceChosen?.());
   const panel = document.getElementById('musicInstallPanel');
   if (panel) {
     panel.hidden = ready && !musicInstall.active;
@@ -550,7 +551,19 @@ function setA2vH3Quality(key) {
 function _a2vH3Qualities() {
   const qs = ((window._ENGINE_PROBES || {}).h3 || {}).qualities || [];
   // Not Fast HD: its Face Fix redraws the mouth the soundtrack just drove.
-  return qs.filter(q => q && q.offered !== false && q.key !== 'preview' && !q.fast_hd);
+  // Not High · 720p: its Pro two-pass recipe takes no soundtrack (the engine refuses --audio-drive
+  // there), so a lip-sync asked at 720p rendered at High 1024x576 instead (fleet report, 21 Dec 2026).
+  // Native (1344x768) is the bigger lip-sync canvas.
+  return qs.filter(q => q && q.offered !== false && q.key !== 'preview' && !q.fast_hd
+    && !q.high_720p && q.key !== 'high_720p');
+}
+
+// A draft canvas whose add-on is not on this Mac yet: shown, but not pickable here (the add-on is
+// fetched from Video's Quality row). Lip-sync on it failed with "need their add-on first".
+function _a2vH3NeedsAddon(q) {
+  if (!q || !q.pro_draft || typeof h3CellFor !== 'function') return false;
+  const cell = h3CellFor(q.key, '5s');
+  return !!(cell && (cell.needs_install || cell.available === false));
 }
 
 function renderA2vEngineRow() {
@@ -570,10 +583,20 @@ function renderA2vEngineRow() {
   const qg = document.getElementById('a2vH3QualityGroup');
   if (qg && offered) {
     const qs = _a2vH3Qualities();
-    if (qs.length && !qs.some(q => q.key === A2V_H3_QUALITY)) A2V_H3_QUALITY = qs[Math.min(2, qs.length - 1)].key;
-    qg.innerHTML = qs.map(q => `<button type="button" class="pill-btn${q.key === A2V_H3_QUALITY ? ' active' : ''}"
-        role="radio" aria-checked="${q.key === A2V_H3_QUALITY}" onclick="setA2vH3Quality('${escapeHtml(q.key)}')">
-        ${escapeHtml(q.label)}<span class="sub">${escapeHtml(q.canvas || '')}</span></button>`).join('');
+    const usable = qs.filter(q => !_a2vH3NeedsAddon(q));
+    if (usable.length && !usable.some(q => q.key === A2V_H3_QUALITY)) {
+      const high = usable.find(q => q.key === 'high');
+      A2V_H3_QUALITY = (high || usable[Math.min(2, usable.length - 1)]).key;
+    }
+    const addonTip = T('a2v.h3_draft_addon_needed', 'Get this draft add-on first: Video, Hailuo H3, Quality.');
+    qg.innerHTML = qs.map(q => {
+      const off = _a2vH3NeedsAddon(q);
+      const on = !off && q.key === A2V_H3_QUALITY;
+      return `<button type="button" class="pill-btn${on ? ' active' : ''}" role="radio" aria-checked="${on}"`
+        + (off ? ` disabled aria-disabled="true" title="${escapeHtml(addonTip)}"`
+               : ` onclick="setA2vH3Quality('${escapeHtml(q.key)}')"`)
+        + `>${escapeHtml(q.label)}<span class="sub">${escapeHtml(q.canvas || '')}</span></button>`;
+    }).join('');
   }
 }
 
@@ -2556,7 +2579,7 @@ async function charactersGenerate() {
         && _videoModelOfferDownloadModal(j.error, { downloading: !!j.downloading })) {
       return;
     }
-    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    if (!r.ok || !j.ok) throw new Error(h3RefsResponseError(j) || ('HTTP ' + r.status));
     if (toast) {
       toast.hidden = false;
       toast.textContent = `Queued ${c.name || c.trigger} · ${window.CHARACTERS.duration} · ${window.CHARACTERS.quality} → job ${j.job_id}`;
@@ -4388,6 +4411,7 @@ function setQuality(q, opts) {
     document.getElementById('width').value  = dims.w;
     document.getElementById('height').value = dims.h;
   }
+  if (typeof rememberLtxPickerSize === 'function') rememberLtxPickerSize();
   if (_withdrawn1080) {
     const note = document.getElementById('engineRowNote');
     if (note && (!note.dataset || note.dataset.packNote !== '1')) {
@@ -4408,7 +4432,8 @@ function setQuality(q, opts) {
       && typeof globalThis.proSpeedRefreshSelection === 'function') {
     globalThis.proSpeedRefreshSelection();
   }
-  setUpscale(preset.upscale || 'off');
+  const _is8gb = !!(typeof BOOT !== 'undefined' && BOOT && BOOT.ltx && BOOT.ltx.eight_gb_cap);
+  setUpscale(_is8gb ? 'off' : (preset.upscale || 'off'));
   // Hide the Aspect row when Quick is active (only 4:3 supported); show
   // it for Balanced/Standard/High/1080p where 16:9 vs 9:16 is a real choice.
   const aspectRow = document.getElementById('aspectRow');
@@ -4825,7 +4850,8 @@ function updateAdvancedSummary() {
   const h = parseInt((document.getElementById('height') || {}).value || 0, 10);
   const preset = QUALITY_PRESETS[q] || QUALITY_PRESETS['standard'];
   const vertical = (((document.getElementById('aspect') || {}).value) === 'vertical' && q !== 'quick');
-  if (q !== 'quick' && (w !== (vertical ? preset.h : preset.w) || h !== (vertical ? preset.w : preset.h))) {
+  const isPickerSize = document.getElementById('width')?.dataset?.ltxPickerSize === w + 'x' + h;
+  if (!isPickerSize && q !== 'quick' && (w !== (vertical ? preset.h : preset.w) || h !== (vertical ? preset.w : preset.h))) {
     parts.push(w + '×' + h + ' custom');
   }
   const accel = (document.getElementById('accel') || {}).value || 'off';
@@ -5170,9 +5196,11 @@ async function voicesRefresh() {
   }
   if (typeof voicesSyncRenderField === 'function') voicesSyncRenderField();
   const list = document.getElementById('voicesList');
-  const signature = JSON.stringify([voicesData.voices, voicesData.character_voices]);
+  const signature = JSON.stringify([voicesData.voices, voicesData.character_voices, voicesData.assignments]);
   if (!list || signature === voicesListSignature) return;
   voicesListSignature = signature;
+  // A newly available or inherited voice changes the job without editing the form.
+  if (typeof refreshLtxPickerSizes === 'function') refreshLtxPickerSizes({force: true});
   list.innerHTML = voicesData.voices.length ? voicesData.voices.map(v => {
     const st = voicesState(v);
     const id = charactersEscapeAttr(v.id);
@@ -5268,21 +5296,60 @@ function voicesClose() {
   voicesInvoker?.focus();
 }
 
+function _voicesPickRecordingMime() {
+  if (typeof window.MediaRecorder !== 'function') return '';
+  if (typeof window.MediaRecorder.isTypeSupported !== 'function') return '';
+  const candidates = [
+    'audio/mp4',
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    try { if (window.MediaRecorder.isTypeSupported(mime)) return mime; } catch (_) {}
+  }
+  return '';
+}
+
+function _voicesRecordingFilename(mimeType) {
+  const m = String(mimeType || '').toLowerCase();
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'recording.m4a';
+  if (m.includes('ogg')) return 'recording.ogg';
+  if (m.includes('wav')) return 'recording.wav';
+  return 'recording.webm';
+}
+
 async function voicesRecord() {
   if (voicesRecorder?.state === 'recording') { voicesRecorder.stop(); return; }
   const message = document.getElementById('voiceMessage');
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    message.textContent = distText(
+      T('voices.mic_unavailable_pinokio', 'Microphone recording is not available in this browser window. Choose an audio file instead.'),
+      T('voices.mic_unavailable_app', 'Microphone recording requires an updated Phosphene Mac app. Check for Updates or choose an audio file instead.')
+    );
+    return;
+  }
+  if (typeof window.MediaRecorder !== 'function') {
+    message.textContent = T('voices.recorder_unavailable', 'In-app audio recording is not supported here. Choose an audio file instead.');
+    return;
+  }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({audio: true});
     if (document.getElementById('voicesModal').hidden) { stream.getTracks().forEach(track => track.stop()); return; }
-    const recorder = new window.MediaRecorder(stream);
+    const preferredMime = _voicesPickRecordingMime();
+    const recorder = preferredMime
+      ? new window.MediaRecorder(stream, {mimeType: preferredMime})
+      : new window.MediaRecorder(stream);
     voicesRecorder = recorder;
     const chunks = [];
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => {
       clearTimeout(voicesRecordTimer);
       stream.getTracks().forEach(track => track.stop());
-      voicesRecorded = new File(chunks, 'recording.webm', {type: recorder.mimeType});
+      const actualMime = recorder.mimeType || preferredMime || (chunks[0] && chunks[0].type) || 'audio/mp4';
+      const filename = _voicesRecordingFilename(actualMime);
+      voicesRecorded = new File(chunks, filename, {type: actualMime});
       if (voicesRecordingURL) URL.revokeObjectURL(voicesRecordingURL);
       voicesRecordingURL = URL.createObjectURL(voicesRecorded);
       const preview = document.getElementById('voiceRecording');
@@ -5295,7 +5362,17 @@ async function voicesRecord() {
     voicesRecordTimer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 60000);
     document.getElementById('voiceRecord').textContent = T('voices.stop', 'Stop recording');
     message.textContent = T('voices.recording', 'Recording… Speak for 10–60 seconds.');
-  } catch (e) { stream?.getTracks().forEach(track => track.stop()); message.textContent = e.message; }
+  } catch (e) {
+    stream?.getTracks().forEach(track => track.stop());
+    const name = e && e.name ? String(e.name) : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      message.textContent = T('voices.mic_denied', 'Microphone access was denied. Allow Phosphene in System Settings → Privacy & Security → Microphone, or choose an audio file.');
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      message.textContent = T('voices.mic_not_found', 'No microphone was found. Connect a microphone or choose an audio file.');
+    } else {
+      message.textContent = (e && e.message) ? e.message : String(e || T('voices.mic_denied', 'Microphone access was denied. Allow Phosphene in System Settings → Privacy & Security → Microphone, or choose an audio file.'));
+    }
+  }
 }
 
 async function voicesUpload() {
@@ -5327,6 +5404,7 @@ async function voicesAssign(select) {
     const response = await fetch('/voices/assign', {method: 'POST', body: new URLSearchParams({character_id: select.dataset.voiceCharacter, voice_id: select.value})});
     const data = await response.json(); if (!response.ok) throw new Error(data.error);
     voicesData.assignments[select.dataset.voiceCharacter] = select.value;
+    if (typeof refreshLtxPickerSizes === 'function') refreshLtxPickerSizes({force: true});
   } catch (e) { select.value = voicesData.assignments[select.dataset.voiceCharacter] || ''; alert(e.message); }
   finally { select.disabled = false; }
 }
@@ -5527,6 +5605,7 @@ function voicesShotReset() {
   const select = document.getElementById('renderVoice');
   if (select) select.value = 'inherit';
   voicesSyncRenderField();
+  if (typeof refreshLtxPickerSizes === 'function') refreshLtxPickerSizes();
 }
 
 // ---- A character's voice, on its own chip (feedback 4) ----------------------------------------
@@ -5622,6 +5701,7 @@ async function _cvmPick(btn) {
     const sel = document.getElementById(menu?.dataset.target || 'renderVoice');
     if (sel) { if (![...sel.options].some(o => o.value === val)) sel.innerHTML = voicesOptions(val); sel.value = val; }
     voicesSyncRenderField();
+    if (typeof refreshLtxPickerSizes === 'function') refreshLtxPickerSizes();
   } else if (act === 'method') {
     const m = document.getElementById('renderVoiceMethod');
     if (m) { m.value = val; m.dispatchEvent(new Event('change', {bubbles: true})); }
@@ -5703,7 +5783,11 @@ async function newCharacterSave() {
     const response = await fetch('/characters/create', {method: 'POST', body});
     const data = await response.json(); if (!response.ok) throw new Error(data.error);
     await refreshManualCharacters();
-    setMode('character'); applyCharacterSelection(data.character.id);
+    if (globalThis.IS2 && globalThis.IS2.active) {
+      if (typeof is2RefreshLibrary === 'function') await is2RefreshLibrary();
+    } else {
+      setMode('character'); applyCharacterSelection(data.character.id);
+    }
     const train = document.getElementById('newCharacterTrain').checked;
     form.reset(); newCharacterClose();
     if (train) {

@@ -11,6 +11,10 @@
 const fs = require("fs")
 const os = require("os")
 const path = require("path")
+// The menu must open even if ram_limits.json is missing or damaged: each read carries the legacy value.
+let ramLimits = new Map()
+try { ramLimits = new Map(require("./ram_limits.json").gates.map(row => [row.id, Number(row.min_ram_gb)])) } catch (e) {}
+const ramLimit = (id, legacy) => { const v = ramLimits.get(id); return Number.isFinite(v) && v > 0 ? v : legacy }
 
 // Hailuo H3 (optional second video engine): the compact Q8 DiT lane's measured
 // peak is 25.63 GiB (text_encode, a 7-second phase), so the floor is 36 GB —
@@ -24,10 +28,10 @@ const path = require("path")
 // the preflight's behind, so a 36-48 GB Mac was told by the panel that H3 runs
 // and by this menu that H3 does not exist. One number, three files.
 // 5.0.7: 16 GB. The pinned engine streams its weights from disk (--low-memory auto).
-const H3_MIN_BYTES = 16 * 1000 * 1000 * 1000
+const H3_MIN_BYTES = ramLimit("h3.stream", 16) * 1000 * 1000 * 1000
 // The full bf16 engine's floor (H3_MIN_RAM_GB = 60 in the panel). Below it the
 // compact Q8 engine is the only lane that renders, so its build is REQUIRED.
-const H3_BF16_BYTES = 60 * 1000 * 1000 * 1000
+const H3_BF16_BYTES = ramLimit("h3.bf16", 60) * 1000 * 1000 * 1000
 
 function h3Capable() {
   try {
@@ -43,7 +47,7 @@ function h3Capable() {
 // MiniMax-H3-Image (pictures on the H3 engine): the panel's _image_engine_fit(H3IMAGE_PEAK_GB),
 // 28.5 GB measured peak + 4 GB, against total RAM in GiB. A 36 GB Mac fits, a 32 GB one does not
 // (test_h3_pictures_menu.py holds this to the panel's numbers).
-const H3_PICTURES_MIN_BYTES = Math.ceil((28.5 + 4) * 1024 * 1024 * 1024)
+const H3_PICTURES_MIN_BYTES = Math.ceil((ramLimit("h3image.resident_peak", 28.5) + ramLimit("image.reserve", 4)) * 1024 * 1024 * 1024)
 function h3PicturesCapable() {
   try { return os.totalmem() >= H3_PICTURES_MIN_BYTES } catch (e) { return false }
 }
@@ -68,7 +72,7 @@ function icTotals(installRoot, kind, have) {
 function musicCapable() {
   // Same floor as MUSIC_MIN_RAM_GB (16 GB since 4.19.12). A "16 GB" Mac reports
   // 17179869184 bytes, so the decimal 16e9 admits it and nothing smaller.
-  try { return os.totalmem() >= 16 * 1000 * 1000 * 1000 } catch (e) { return false }
+  try { return os.totalmem() >= ramLimit("music.start", 16) * 1000 * 1000 * 1000 } catch (e) { return false }
 }
 
 // SYS-18: the Q8 download entry below was offered on EVERY Mac regardless
@@ -77,7 +81,7 @@ function musicCapable() {
 // (the base/"Compact" tier). Same threshold, same fail-closed shape as
 // h3Capable()/musicCapable() above.
 function q8Capable() {
-  try { return os.totalmem() >= 48 * 1000 * 1000 * 1000 } catch (e) { return false }
+  try { return os.totalmem() >= ramLimit("ltx.standard", 48) * 1000 * 1000 * 1000 } catch (e) { return false }
 }
 
 function getInstallRoot(info) {
@@ -118,7 +122,7 @@ function loadRequired(installRoot) {
 // Deliberately narrow: `KEY=value`, no continuations, no expansion. Anything
 // this parser cannot read leaves the caller on its default, which is always the
 // shipped behaviour.
-const ENV_KEYS = ["LTX_MODEL_VERSION", "LTX_H3_ROOT", "LTX_H3_MODELS", "LTX_MUSIC_ROOT", "LTX_MUSIC_MODELS"]
+const ENV_KEYS = ["LTX_STATE_DIR", "LTX_MODEL_VERSION", "LTX_H3_ROOT", "LTX_H3_MODELS", "LTX_MUSIC_ROOT", "LTX_MUSIC_MODELS"]
 
 //
 // THE SAME GRAMMAR PINOKIO USES. The launcher reads this file with
@@ -495,6 +499,15 @@ module.exports = {
       && musicFile(path.join(musicRoot, "pyproject.toml"))
       && musicFile(path.join(installRoot, "scripts/music/yue2_run.py"))
     const musicRepair = musicWeights && !musicReady
+    const aceMenu = () => {
+      try {
+        if (!JSON.parse(fs.readFileSync(path.join(installRoot, "MODEL_LISTING.json"), "utf8")).ace_music.listed) return []
+        const cache = path.resolve(installRoot, envFile.LTX_STATE_DIR || "state", "model_listing.json")
+        if (JSON.parse(fs.readFileSync(cache, "utf8")).ace_music === false) return []
+      } catch (_) {}
+      const size = icTotals(installRoot, "ace_music")
+      return size ? [{ icon: "fa-solid fa-music", text: `Install or repair ACE Music (${(size.download / 1e9).toFixed(2)} GB)`, href: "install_ace_music.js" }] : []
+    }
     const musicMenu = () => !musicCapable() ? [] : [musicReady || musicRepair
       ? { icon: "fa-solid fa-screwdriver-wrench", text: "Repair the music engine (weights kept — no re-download)", href: "install_music.js" }
       : { icon: "fa-solid fa-music", text: "Install the music engine (YuE2, ~11 GB)", href: "install_music.js" }]
@@ -630,6 +643,7 @@ module.exports = {
       qwen:       info.running("install_qwen.js"),
       h3:         info.running("install_h3.js"),
       h3pics:     info.running("install_h3_pictures.js"),
+      ace:        info.running("install_ace_music.js"),
       music:      info.running("install_music.js"),
     }
 
@@ -640,6 +654,7 @@ module.exports = {
     if (running.q8download) return [{ default: true, icon: "fa-solid fa-download", text: `Downloading ${q8Name} (${q8Size})`, href: "download_q8.js" }]
     if (running.sharp)      return [{ default: true, icon: "fa-solid fa-wand-magic-sparkles", text: "Installing Sharp upscaler", href: "install_sharp.js" }]
     if (running.qwen)       return [{ default: true, icon: "fa-solid fa-images", text: "Installing Qwen-Image-Edit (multi-ref)", href: "install_qwen.js" }]
+    if (running.ace) return [{ default: true, icon: "fa-solid fa-music", text: "Setting up ACE Music", href: "install_ace_music.js" }]
     if (running.music) return [{ default: true, icon: "fa-solid fa-music", text: "Installing the music engine (~11 GB)", href: "install_music.js" }]
     if (running.h3)         return [{ default: true, icon: "fa-solid fa-comments", text: "Installing Hailuo H3 (~75 GB)", href: "install_h3.js" }]
     if (running.h3pics)     return [{ default: true, icon: "fa-solid fa-image", text: "Installing Hailuo H3 for pictures", href: "install_h3_pictures.js" }]
@@ -680,12 +695,12 @@ module.exports = {
           // Settings → Models tells a running panel's user to click this, so it
           // has to exist while the panel runs. The install touches only
           // yue2-mlx/ and mlx_models/yue2/; the panel picks it up on /status.
-          ...musicMenu(),
+          ...musicMenu(), ...aceMenu(),
           // Same reasoning for H3: the panel's install card points here.
           ...h3Offer(),
         ]
       }
-      return [{ default: true, icon: "fa-solid fa-terminal", text: "Terminal", href: "start.js" }, ...ltxRepairWhileRunning(), ...musicMenu(), ...h3Offer()]
+      return [{ default: true, icon: "fa-solid fa-terminal", text: "Terminal", href: "start.js" }, ...ltxRepairWhileRunning(), ...musicMenu(), ...aceMenu(), ...h3Offer()]
     }
 
     // Healthy install — Start path.
@@ -730,7 +745,7 @@ module.exports = {
       // guessing which one this install is.
       baseMenu.push({ icon: "fa-solid fa-images", text: "Install/repair image engines (Ideogram 4 + Qwen-Edit)", href: "install_qwen.js" })
     }
-    baseMenu.push(...musicMenu())
+    baseMenu.push(...musicMenu(), ...aceMenu())
     // Second VIDEO engine — joint picture + dialogue + sound. Opt-in only:
     // ~75 GB, 16 GB+ Macs (H3_MIN_BYTES above), MiniMax Community License
     // with territory restrictions. Hidden entirely on machines that can't

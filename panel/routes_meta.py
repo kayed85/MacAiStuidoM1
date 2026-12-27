@@ -682,12 +682,14 @@ def post_analytics_ui(h, path, qs, ctype) -> None:
         plan = str(_f("plan")).strip()
         bar = str(_f("bar")).strip()
         src = str(_f("from")).strip()
+        lane = str(_f("lane")).strip()
         if (where not in P.PRO_HINT_WHERE or action not in P.PRO_CLICK_ACTIONS
                 or (plan and plan not in P.PRO_CLICK_PLANS)
                 or (bar and bar not in P.PRO_TOPBAR_DESIGNS)
-                or (src and src not in P.PRO_LICENCE_FROM)):
+                or (src and src not in P.PRO_LICENCE_FROM)
+                or (lane and lane not in P.PRO_HINT_LANES)):
             h._json({"ok": False, "error": "unknown pro_click"}, 400); return
-        P.pro_click_report(where, action, plan, bar, src)
+        P.pro_click_report(where, action, plan, bar, src, lane=lane)
     elif event == "support_click":
         # The Support control of the Studio top bar (webapp/js/topbar.js): which control
         # and which design. Nothing else; the page cannot add a field.
@@ -702,11 +704,38 @@ def post_analytics_ui(h, path, qs, ctype) -> None:
         if detail not in P.FIRST_CLIP_PAGE_EVENTS:
             h._json({"ok": False, "error": "unknown detail"}, 400); return
         P.first_clip_report(detail)
+    elif event == "feature_used" and str(_f("feature")).strip() == "images_beta":
+        detail = str(_f("detail")).strip()
+        if detail not in P.IMAGES_BETA_DETAILS:
+            h._json({"ok": False, "error": "unknown detail"}, 400); return
+        P._analytics_feature("images_beta", detail)
     elif event == "feature_used":
         feature = str(_f("feature")).strip()
         if feature not in ("editor_open", "editor_export", "enhance_prompt", "share"):
             h._json({"ok": False, "error": "unknown feature"}, 400); return
         P._analytics_feature(feature, _f("detail"))
+    elif event == "first_start_card":
+        # 14 Dec 2026: picture-first and first-start cards. Page reports shown/pressed;
+        # `done` is server-only (fired from _analytics_render_event on finished renders).
+        card = str(_f("card")).strip()
+        action = str(_f("action")).strip()
+        model = str(_f("model")).strip()
+        if (card not in P.FIRST_START_CARDS
+                or action not in P.FIRST_START_PAGE_ACTIONS
+                or model not in P.FIRST_START_MODELS):
+            h._json({"ok": False, "error": "unknown first_start_card"}, 400); return
+        P._analytics_first_start_card(card, action, model)
+    elif event == "refusal_choice":
+        # 14 Dec 2026: refusal-to-choice recovery buttons. Page reports shown/pressed;
+        # `done` is server-only (fired from _analytics_render_event on finished renders).
+        kind = str(_f("kind")).strip()
+        action = str(_f("action")).strip()
+        model = str(_f("model")).strip()
+        if (kind not in P.REFUSAL_CHOICE_KINDS
+                or action not in P.REFUSAL_CHOICE_PAGE_ACTIONS
+                or model not in P.REFUSAL_CHOICE_MODELS):
+            h._json({"ok": False, "error": "unknown refusal_choice"}, 400); return
+        P._analytics_refusal_choice(kind, action, model)
     else:
         h._json({"ok": False, "error": "unknown event"}, 400); return
     h._json({"ok": True})
@@ -1119,3 +1148,36 @@ def get_root(h, parsed) -> None:
         _theme = ""
     h._ok(P.page(theme=_theme,
                  accept_language=h.headers.get("Accept-Language") or "").encode())
+
+
+@get("/local/memory")
+def get_local_memory(h, parsed) -> None:
+    """Loopback only, separate from /status and from remote and report data."""
+    if (h.client_address[0] not in ("127.0.0.1", "::1")
+            or h.headers.get("X-Studio-Memory") != "1"
+            or h.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            or any(h.headers.get(k) for k in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))):
+        h._json({}, 403)
+        return
+    out = {}
+    try:
+        from panel import memory_icons, memory_preview
+        q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        if q.get("view") == "1":
+            sample = P.hostinfo.local_memory_view()
+            if sample:
+                out = {k: sample.get(k, 0) for k in ("total", "free", "studio", "other", "system", "swap")}
+                # The usual cold prompt read, independent of a specific draft.
+                out["tight"] = sample["free"] < P.ENCODE_HOLD_NEED_GB * (1 << 30)
+                out["apps"] = [{"name": row["name"], "size": row["size"],
+                                "icon": memory_icons.thumbnail(row["bundle"])}
+                               for row in sample["apps"]]
+        elif q.get("short") == "1":
+            sample = P.hostinfo.local_memory_view()
+            if sample:
+                out = {"candidates": sample["candidates"]}
+        else:
+            out = memory_preview.preview(P, q)
+    except Exception:
+        out = {}
+    h._json(out)
