@@ -147,8 +147,9 @@ function otvPageRender() {
           ${previewHtml}
         </div>
         <div class="sb-opentv-card-actions">
-          <button type="button" class="ghost-btn" onclick="otvPageTogglePreview('${_esc(item.id)}')">${isOpen ? 'إخفاء اللقطات' : 'معاينة اللقطات'}</button>
-          <button type="button" class="ghost-btn" onclick="otvPageToWorkflow('${_esc(item.id)}')">فتح كـ Workflow</button>
+          <button type="button" class="ghost-btn" onclick="otvPageTogglePreview('${_esc(item.id)}')">${isOpen ? 'إخفاء' : 'معاينة'}</button>
+          <button type="button" class="ghost-btn" onclick="otvOpenAiEdit('${_esc(item.id)}')">تعديل ✨</button>
+          <button type="button" class="ghost-btn" onclick="otvPageToWorkflow('${_esc(item.id)}')">Workflow</button>
           <button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء للمودل</button>
         </div>
       </div>
@@ -456,6 +457,7 @@ function wfRenderCanvas() {
         </div>
         <textarea class="composer-prompt wf-node-prompt" rows="3" placeholder="اكتب وصف هذه العقدة (Prompt)..." oninput="wfUpdateNode(${i}, 'prompt', this.value)">${_esc(n.prompt || '')}</textarea>
         <div class="wf-node-actions">
+          <button type="button" class="ghost-btn" onclick="wfEnhanceNode(${i}, this)">✨ Enhance / ترجمة</button>
           <button type="button" class="ghost-btn" onclick="wfMoveNode(${i}, -1)" ${i === 0 ? 'disabled' : ''}>↑</button>
           <button type="button" class="ghost-btn" onclick="wfMoveNode(${i}, 1)" ${i === _wfCurrent.nodes.length - 1 ? 'disabled' : ''}>↓</button>
           <button type="button" class="ghost-btn" onclick="wfSendNodeToTab(${i})">إرسال للتبويب</button>
@@ -513,9 +515,186 @@ function otvCloseMediaModal() {
   if (modal) modal.hidden = true;
 }
 
+// ==================== UNIVERSAL ENHANCE & AI TEMPLATE EDIT ====================
+async function phosEnhanceEl(targetId, mode, btn) {
+  const el = document.getElementById(targetId);
+  if (!el) return;
+  const text = (el.value || '').trim();
+  if (!text) {
+    if (typeof phosToast === 'function') phosToast('اكتب وصفاً أولاً (بالعربي أو الإنجليزي).');
+    return;
+  }
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'جاري التحسين...'; }
+  try {
+    const fd = new URLSearchParams();
+    fd.set('prompt', text);
+    fd.set('mode', mode || 't2v');
+    fd.set('translate', '1');
+    const r = await (await fetch('/prompt/enhance', { method: 'POST', body: fd })).json();
+    if (r && r.enhanced) {
+      el.value = r.enhanced;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      if (typeof phosToast === 'function') phosToast('تم تحسين وترجمة الوصف بنجاح ✨');
+    } else if (typeof phosToast === 'function') {
+      phosToast((r && r.error) || 'تعذر تحسين الوصف.', { kind: 'danger', duration: 6000 });
+    }
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+async function wfEnhanceNode(idx, btn) {
+  const n = _wfCurrent.nodes[idx];
+  if (!n || !(n.prompt || '').trim()) {
+    if (typeof phosToast === 'function') phosToast('اكتب وصفاً داخل العقدة أولاً.');
+    return;
+  }
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'جاري التحسين...'; }
+  try {
+    const fd = new URLSearchParams();
+    fd.set('prompt', n.prompt);
+    fd.set('mode', 't2v');
+    fd.set('translate', '1');
+    const r = await (await fetch('/prompt/enhance', { method: 'POST', body: fd })).json();
+    if (r && r.enhanced) {
+      n.prompt = r.enhanced;
+      wfRenderCanvas();
+      if (typeof phosToast === 'function') phosToast('تم تحسين وترجمة العقدة ✨');
+    } else if (typeof phosToast === 'function') {
+      phosToast((r && r.error) || 'تعذر التحسين.', { kind: 'danger', duration: 6000 });
+    }
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+async function wfAiRewriteAll(btn) {
+  const inst = (document.getElementById('wfAiInstruct') || {}).value || '';
+  if (!inst.trim()) {
+    if (typeof phosToast === 'function') phosToast('اكتب التعديل المطلوب أولاً.');
+    return;
+  }
+  const shots = _wfCurrent.nodes.map(n => n.prompt || n.title || '');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'جاري التعديل...'; }
+  try {
+    const r = await (await fetch('/prompt/rewrite-shots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: inst, shots, aspect: _wfCurrent.aspect || '9:16' }),
+    })).json();
+    if (r && r.ok && Array.isArray(r.shots)) {
+      r.shots.forEach((s, i) => { if (_wfCurrent.nodes[i]) _wfCurrent.nodes[i].prompt = s; });
+      wfRenderCanvas();
+      if (typeof phosToast === 'function') phosToast('تم تعديل جميع العُقد بالذكاء الاصطناعي ✨');
+    } else if (typeof phosToast === 'function') {
+      phosToast((r && r.error) || 'تعذر التعديل.', { kind: 'danger', duration: 6000 });
+    }
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+let _otvAiTargetId = '';
+function otvOpenAiEdit(id) {
+  _otvAiTargetId = id;
+  const item = _otvItems().find(x => x.id === id);
+  const modal = document.getElementById('otvAiModal');
+  const title = document.getElementById('otvAiModalTitle');
+  const box = document.getElementById('otvAiInstruct');
+  if (title) title.textContent = `تعديل القالب بالذكاء الاصطناعي: ${(item && item.title) || id}`;
+  if (box) box.value = '';
+  if (modal) modal.hidden = false;
+  if (box) box.focus();
+}
+
+function otvCloseAiEdit() {
+  const modal = document.getElementById('otvAiModal');
+  if (modal) modal.hidden = true;
+}
+
+async function otvRunAiEdit(dest, btn) {
+  const item = _otvItems().find(x => x.id === _otvAiTargetId);
+  if (!item) return;
+  const inst = (document.getElementById('otvAiInstruct') || {}).value || '';
+  if (!inst.trim()) {
+    if (typeof phosToast === 'function') phosToast('اكتب التعديلات المطلوبة أولاً.');
+    return;
+  }
+  const shots = (item.prompts || []).filter(p => String(p).trim());
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'جاري التعديل...'; }
+  try {
+    const r = await (await fetch('/prompt/rewrite-shots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: inst, shots, aspect: item.aspect_ratio || '9:16' }),
+    })).json();
+    if (!r || !r.ok || !Array.isArray(r.shots)) {
+      if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر تعديل القالب.', { kind: 'danger', duration: 6000 });
+      return;
+    }
+    const engEl = document.getElementById('otvPageEngine');
+    const eng = (engEl && engEl.value) || 'ltx';
+    otvCloseAiEdit();
+    if (dest === 'storyboard') {
+      const wfRes = await (await fetch('/workflows/to-storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `${item.title || item.id} (معدّل)`,
+          description: inst,
+          engine: eng,
+          aspect: (item.aspect_ratio || '').includes('16:9') ? '16:9' : '9:16',
+          nodes: r.shots.map((p, idx) => ({ prompt: p, duration_s: 5, title: `لقطة ${idx + 1}` })),
+        }),
+      })).json();
+      if (wfRes && wfRes.ok) {
+        if (globalThis.SB) globalThis.SB.id = wfRes.id;
+        try { localStorage.setItem('phos_sb_open', wfRes.id); } catch (e) {}
+        if (typeof workflowSwitch === 'function') workflowSwitch('storyboard');
+        if (typeof sbShow === 'function') sbShow('plan');
+        if (typeof sbRenderPlan === 'function') sbRenderPlan(wfRes.payload);
+        if (typeof phosToast === 'function') phosToast('تم تعديل القالب وإنشاء القصة المصورة ✨');
+      }
+    } else {
+      _wfCurrent = {
+        id: '',
+        name: `${item.title || item.id} (معدّل)`,
+        description: inst,
+        engine: eng,
+        aspect: (item.aspect_ratio || '').includes('16:9') ? '16:9' : '9:16',
+        nodes: r.shots.map((p, idx) => ({
+          id: 'n_' + (idx + 1) + '_' + Date.now(),
+          type: 'video',
+          title: `لقطة ${idx + 1}`,
+          prompt: p,
+          duration_s: 5,
+        })),
+      };
+      if (typeof workflowSwitch === 'function') workflowSwitch('workflows');
+      if (typeof phosToast === 'function') phosToast('تم تعديل القالب وفتحه في Workflows ✨');
+    }
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
 Object.assign(globalThis, {
   templatesPageEnter, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
+  otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
+  phosEnhanceEl, wfEnhanceNode, wfAiRewriteAll,
   workflowsPageEnter, wfNew, wfLoadPreset, wfSelectSaved, wfAddNode, wfUpdateNode,
   wfMoveNode, wfDeleteNode, wfSendNodeToTab, wfSave, wfDeleteSaved, wfRunToStoryboard,
 });

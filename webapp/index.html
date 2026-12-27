@@ -456,6 +456,20 @@
         <div class="otv-media-modal-body" id="otvMediaModalBody"></div>
       </div>
     </div>
+    <div class="otv-media-modal" id="otvAiModal" hidden onclick="if(event.target===this)otvCloseAiEdit()">
+      <div class="otv-media-modal-box" style="width:min(92vw,620px)">
+        <div class="otv-media-modal-head">
+          <span id="otvAiModalTitle">تعديل القالب بالذكاء الاصطناعي (Prompt Helper)</span>
+          <button type="button" class="ghost-btn" onclick="otvCloseAiEdit()">إغلاق ×</button>
+        </div>
+        <div style="font-size:12px;opacity:.8">اكتب التعديل الذي تريده بالعربي أو الإنجليزي (مثلاً: بدّل الشخصية إلى فتاة، والمكان إلى شاطئ في دبي، وأضف حقيبة حمراء):</div>
+        <textarea id="otvAiInstruct" class="composer-prompt" rows="3" placeholder="اكتب التعديلات المطلوبة على القالب..."></textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button type="button" class="ghost-btn" id="otvAiToWfBtn" onclick="otvRunAiEdit('workflow', this)">تعديل وفتح في Workflows ✨</button>
+          <button type="button" class="primary-btn" id="otvAiToSbBtn" onclick="otvRunAiEdit('storyboard', this)">تعديل وإنشاء للمودل ✨</button>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ============== NODE WORKFLOWS PAGE ============== -->
@@ -491,6 +505,10 @@
           <button type="button" class="primary-btn" onclick="wfRunToStoryboard()">تشغيل كقصة مصورة ▶</button>
         </header>
         <input type="text" id="wfDesc" class="sb-input wf-desc-input" placeholder="وصف مختصر للفكرة العامة لهذا الـ Workflow...">
+        <div class="wf-ai-bar" style="display:flex;gap:8px;align-items:center">
+          <input type="text" id="wfAiInstruct" class="sb-input" style="flex:1" placeholder="تعديل كل العُقد بالذكاء الاصطناعي (اكتب بالعربي، مثلاً: اجعل المشهد ليلي مع مطر ونيون)...">
+          <button type="button" class="ghost-btn" onclick="wfAiRewriteAll(this)">تعديل بالذكاء الاصطناعي ✨</button>
+        </div>
         <div class="wf-canvas" id="wfCanvas"></div>
         <div class="wf-canvas-foot">
           <button type="button" class="ghost-btn" onclick="wfAddNode('prompt')">+ عقدة فكرة (Prompt)</button>
@@ -1217,6 +1235,7 @@
           </div>
 
           <div class="is2-controls-row">
+            <button type="button" class="is2-ctrl-pill" id="is2EnhanceBtn" onclick="phosEnhanceEl('is2PromptInput', 't2v', this)" title="ترجمة العربي إلى إنجليزي وتحسين الوصف">✨ Enhance</button>
             <button type="button" class="is2-ctrl-pill is2-ref-attach-btn" id="is2DockRefBtn" title="Attach reference photos (characters, outfits, styles) to your prompt" data-i18n-title="is2.dock.ref_title">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               <span id="is2DockRefVal" data-i18n="is2.dock.ref_btn">+ Ref</span>
@@ -5153,6 +5172,7 @@ The same wizard walks out of frame. Audio: footsteps on leaves." data-i18n-place
         <textarea class="composer-prompt sb-concept" id="sbConcept" rows="4"
           oninput="sbConceptInput()"
           placeholder="A retired boxer walks his old neighbourhood at dawn and remembers a fight he lost." data-i18n-placeholder="sbConcept.placeholder.a_retired_boxer_walks"></textarea>
+        <div class="composer-tools" style="margin-top:6px"><button type="button" class="ghost-btn" onclick="phosEnhanceEl('sbConcept', 't2v', this)">✨ Enhance / ترجمة</button></div>
       </div>
 
       <div class="cz-control" id="sbLengthRow">
@@ -5366,6 +5386,7 @@ The same wizard walks out of frame. Audio: footsteps on leaves." data-i18n-place
           <div class="qs-label h3-axis-label"><span class="qs-name" data-i18n="oneshotSectionTab.the_shot">The shot</span><span class="qs-meta" data-i18n="pagesA.os_shot_sub">who, where, light, sound</span><button type="button" class="help-dot" data-help="osShotHelp" aria-expanded="false" aria-label="More info" data-i18n-aria-label="pagesA.more_info">?</button></div>
           <div class="help-pop" id="osShotHelp" hidden data-i18n="oneshotSectionTab.who_where_the_time">who, where, the time of day and the weather, the sound — once, for the whole shot</div>
           <textarea id="osPrompt" class="sb-textarea os-prompt" rows="4" spellcheck="false" placeholder="A red vintage tram rolls through a rain-soaked Lisbon street at night, neon on the wet cobbles; a woman with a yellow umbrella waits at the stop. The tram bell rings twice; rain on the roof, distant fado from a bar." data-i18n-placeholder="osPrompt.placeholder.a_red_vintage_tram"></textarea>
+          <div class="composer-tools" style="margin-top:6px"><button type="button" class="ghost-btn" onclick="phosEnhanceEl('osPrompt', 't2v', this)">✨ Enhance / ترجمة</button></div>
         </div>
 
         <div class="os-two">

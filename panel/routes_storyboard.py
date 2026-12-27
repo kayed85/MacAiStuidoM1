@@ -498,6 +498,68 @@ def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
     h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})
 
 
+@post("/prompt/rewrite-shots")
+def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
+    """Use the local Gemma Prompt Helper to apply an Arabic/English edit across template/workflow shots."""
+    import json
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, _form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    instruction = str(payload.get("instruction") or "").strip()
+    shots = [str(s or "").strip() for s in (payload.get("shots") or []) if str(s or "").strip()]
+    mode = str(payload.get("mode") or "t2v").lower()
+    if mode not in ("t2v", "i2v"):
+        mode = "t2v"
+    if not instruction:
+        h._json({"ok": False, "error": "اكتب التعديل المطلوب أولاً."}, 400)
+        return
+    if not shots:
+        shots = [instruction]
+    if P.enhance_model_missing():
+        h._json(P.gemma3_refusal("Prompt Helper", "its language model, Gemma 3", P.GEMMA), 409)
+        return
+    if not P._GPU_LOCK.acquire(timeout=3.0):
+        reason = P.current_render_busy_reason()
+        h._json({"ok": False, "error": f"{reason} جرب مرة أخرى بعد انتهاء الرندر."}, 409)
+        return
+    P.gpu_gate_mark("enhance")
+    out_shots = []
+    try:
+        for idx, s in enumerate(shots[:8]):
+            combined = (
+                f"Apply this modification: {instruction}. "
+                f"Keep the cinematic framing and camera motion. "
+                f"Output one concise English prompt.\nShot {idx + 1}: {s}"
+            )
+            res = P.HELPER.run({
+                "action": "enhance_prompt",
+                "id": f"rw-{int(P.time.time() * 1000)}-{idx}",
+                "params": {
+                    "prompt": combined,
+                    "mode": mode,
+                    "seed": 10 + idx,
+                    "aspect": str(payload.get("aspect") or ""),
+                    "preserve_tokens": [],
+                    "translate": True,
+                    "lora_notes": [],
+                },
+            }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
+            enh = (res.get("enhanced") or "").strip() if isinstance(res, dict) else ""
+            out_shots.append(enh or s)
+    except Exception as exc:
+        h._json({"ok": False, "error": str(exc)}, 500)
+        return
+    finally:
+        P.gpu_gate_unmark()
+        P._GPU_LOCK.release()
+    h._json({"ok": True, "shots": out_shots})
+
+
 @post("/storyboard/opentv-create")
 def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     _rb = h._read_form_body()
@@ -639,3 +701,65 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     board = P._sb_normalize(board)
     P.storyboard.save_storyboard(P.STATE_DIR, board)
     h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})
+
+
+@post("/prompt/rewrite-shots")
+def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
+    """Use the local Gemma Prompt Helper to apply an Arabic/English edit across template/workflow shots."""
+    import json
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, _form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    instruction = str(payload.get("instruction") or "").strip()
+    shots = [str(s or "").strip() for s in (payload.get("shots") or []) if str(s or "").strip()]
+    mode = str(payload.get("mode") or "t2v").lower()
+    if mode not in ("t2v", "i2v"):
+        mode = "t2v"
+    if not instruction:
+        h._json({"ok": False, "error": "اكتب التعديل المطلوب أولاً."}, 400)
+        return
+    if not shots:
+        shots = [instruction]
+    if P.enhance_model_missing():
+        h._json(P.gemma3_refusal("Prompt Helper", "its language model, Gemma 3", P.GEMMA), 409)
+        return
+    if not P._GPU_LOCK.acquire(timeout=3.0):
+        reason = P.current_render_busy_reason()
+        h._json({"ok": False, "error": f"{reason} جرب مرة أخرى بعد انتهاء الرندر."}, 409)
+        return
+    P.gpu_gate_mark("enhance")
+    out_shots = []
+    try:
+        for idx, s in enumerate(shots[:8]):
+            combined = (
+                f"Apply this modification: {instruction}. "
+                f"Keep the cinematic framing and camera motion. "
+                f"Output one concise English prompt.\nShot {idx + 1}: {s}"
+            )
+            res = P.HELPER.run({
+                "action": "enhance_prompt",
+                "id": f"rw-{int(P.time.time() * 1000)}-{idx}",
+                "params": {
+                    "prompt": combined,
+                    "mode": mode,
+                    "seed": 10 + idx,
+                    "aspect": str(payload.get("aspect") or ""),
+                    "preserve_tokens": [],
+                    "translate": True,
+                    "lora_notes": [],
+                },
+            }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
+            enh = (res.get("enhanced") or "").strip() if isinstance(res, dict) else ""
+            out_shots.append(enh or s)
+    except Exception as exc:
+        h._json({"ok": False, "error": str(exc)}, 500)
+        return
+    finally:
+        P.gpu_gate_unmark()
+        P._GPU_LOCK.release()
+    h._json({"ok": True, "shots": out_shots})
