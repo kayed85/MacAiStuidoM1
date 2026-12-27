@@ -3157,6 +3157,57 @@ document.addEventListener('dragend', () => {
 // ---- OpenTV Featured Templates ---------------------------------------------
 let _sbOpenTvData = null;
 let _sbOpenTvCat = 'all';
+const _sbOpenTvOpenPreviews = new Set();
+
+const _OTV_AR_META = {
+  'case-neon-rain': {
+    ar: 'دراما غموض في ليلة ممطرة: مقاتل/بطل يواجه عاصفة وبرق أحمر على حافة جبل مع إضاءة نيون وسيف مضيء.',
+    aspect: '9:16 عمودي',
+  },
+  'case-cyber-changan': {
+    ar: 'أنمي/كوميك متحرك: مبارز برداء أبيض وسط الضباب والبرق يطلق مئات السيوف المضيئة فوق معبد قديم.',
+    aspect: '9:16 عمودي',
+  },
+  'case-xianxia-sword': {
+    ar: 'مقطع كوميك خيالي ملحمي: محارب يصد عاصفة رعدية بمصفوفة سيوف طائرة مع لقطة كاميرا صاعدة.',
+    aspect: '9:16 عمودي',
+  },
+  'case-twist-revenge': {
+    ar: 'دراما قصيرة (تويست): في قاعة فخمة الجميع يسخر من البطلة، ثم ترفع بطاقة VIP سوداء وسط دهشة الحضور.',
+    aspect: '9:16 عمودي',
+  },
+  'case-digital-lipsync': {
+    ar: 'مشهد خيال علمي: آلي ثقيل (Mecha) يسير وسط عاصفة رملية حمراء باتجاه برج ضخم مدمر.',
+    aspect: '16:9 أفقي',
+  },
+  'case-ab-compare': {
+    ar: 'إعلان/أكشن خيال علمي: آلي مدرع يشتعل مفاعله الأزرق ويتقدم وسط الغبار مع تتبع كاميرا منخفض.',
+    aspect: '16:9 أفقي',
+  },
+  'case-mecha-wasteland': {
+    ar: 'كوميك خيال علمي عريض: آلي حربي في صحراء عاصفة يشغل محركاته نحو برج عملاق.',
+    aspect: '16:9 أفقي',
+  },
+  'case-midnight-call': {
+    ar: 'تشويق نفسي (3 فجراً): فتاة وحيدة في مترو فارغ ومضاء بإضاءة متقطعة تحدق في رسالة غامضة على هاتفها.',
+    aspect: '9:16 عمودي',
+  },
+  'tpl-neon-rain': {
+    ar: 'دراما قصيرة 3 لقطات: محقق في شارع نيون ممطر يتلقى شريحة مشفرة مع تقريب بطيء للعينين وانعكاس المطر.',
+    aspect: '9:16 عمودي',
+  },
+  'tpl-cyber-changan': {
+    ar: 'كوميك سايبربانك شرقي: مقاتل بذراع ميكانيكية مضيئة فوق أسطح مدينة مضاءة بالفوانيس الهولوغرامية.',
+    aspect: '9:16 عمودي',
+  },
+  'short-drama': { ar: 'قالب دراما قصيرة (4 مراحل): خطاف أول 3 ثوانٍ ← صراع ← مفاجأة ← نهاية مشوقة.', aspect: '9:16 عمودي' },
+  'comic-drama': { ar: 'قالب كوميك متحرك (4 مراحل): لوحة افتتاحية قوية ← ظهور الشخصية ← ذروة الحركة ← تشويق.', aspect: '9:16 عمودي' },
+  'commercial': { ar: 'قالب إعلان منتج 15 ثانية: جذب الانتباه ← لقطة ماكرو للمنتج ← إثبات/مقارنة ← دعوة للشراء.', aspect: '9:16 عمودي' },
+  'game-ad': { ar: 'قالب إعلان لعبة: بداية تحدي ← استعراض القوة ← مواجهة الزعيم ← نهاية قوية.', aspect: '16:9 أفقي' },
+  'pet-ip': { ar: 'قالب فيديو حيوانات أليفة: لقطة لطيفة ← موقف طريف ← تحول دافئ ← خاتمة مميزة.', aspect: '9:16 عمودي' },
+  'music-mv': { ar: 'قالب فيديو كليب: مقدمة جوية ← دخول على الإيقاع ← مونتاج الكورس ← ختام.', aspect: '16:9 أفقي' },
+  'workflow': { ar: 'سير عمل متعدد المسارات: إدخال الفكرة/الصور ← توليد متوازٍ ← مزامنة صوت وشفاه ← دمج نهائي.', aspect: '16:9 أفقي' },
+};
 
 async function sbLoadOpenTvTemplates() {
   const list = sbEl('sbOpenTvList');
@@ -3187,6 +3238,12 @@ function sbFilterOpenTv(cat) {
   sbRenderOpenTvTemplates();
 }
 
+function sbToggleOpenTvPreview(id) {
+  if (_sbOpenTvOpenPreviews.has(id)) _sbOpenTvOpenPreviews.delete(id);
+  else _sbOpenTvOpenPreviews.add(id);
+  sbRenderOpenTvTemplates();
+}
+
 function _sbOpenTvItems() {
   if (!_sbOpenTvData) return [];
   const cases = (_sbOpenTvData.featured_cases || []).map(x => ({ ...x, _cat: x.category || 'workflow' }));
@@ -3212,18 +3269,37 @@ function sbRenderOpenTvTemplates() {
     list.innerHTML = '<div style="font-size:12px;opacity:.65;padding:6px 0">لا توجد قوالب مطابقة.</div>';
     return;
   }
-  list.innerHTML = filtered.map(item => `
-    <div class="sb-opentv-card">
-      <div>
-        <div class="sb-opentv-card-title">${escapeHtml(item.title || item.id)}</div>
-        <div class="sb-opentv-card-sub">${escapeHtml(item.subtitle || '')}</div>
+  list.innerHTML = filtered.map(item => {
+    const meta = _OTV_AR_META[item.id] || {};
+    const desc = meta.ar || item.subtitle || '';
+    const aspect = meta.aspect || (item.aspect_ratio === '9:16' ? '9:16 عمودي' : '16:9 أفقي');
+    const prompts = (item.prompts || []).filter(p => String(p).trim());
+    const shotCount = prompts.length || 4;
+    const isOpen = _sbOpenTvOpenPreviews.has(item.id);
+    const previewHtml = isOpen ? `
+      <div class="sb-opentv-preview">
+        ${prompts.map((p, i) => `<div class="sb-opentv-preview-shot"><b>لقطة ${i + 1}:</b> ${escapeHtml(p)}</div>`).join('')}
       </div>
-      <div class="sb-opentv-card-actions">
-        <button type="button" class="ghost-btn" onclick="sbApplyOpenTvTemplate('${escapeHtml(item.id)}')">تعبئة الملخص</button>
-        <button type="button" class="primary-btn" onclick="sbCreateFromOpenTv('${escapeHtml(item.id)}')">إنشاء للمودل</button>
+    ` : '';
+    return `
+      <div class="sb-opentv-card">
+        <div>
+          <div class="sb-opentv-card-title">${escapeHtml(item.title || item.id)}</div>
+          <div class="sb-opentv-meta">
+            <span class="sb-opentv-pill">${escapeHtml(aspect)}</span>
+            <span class="sb-opentv-pill">${shotCount} لقطات</span>
+          </div>
+          <div class="sb-opentv-card-sub" style="margin-top:4px">${escapeHtml(desc)}</div>
+          ${previewHtml}
+        </div>
+        <div class="sb-opentv-card-actions">
+          <button type="button" class="ghost-btn" onclick="sbToggleOpenTvPreview('${escapeHtml(item.id)}')">${isOpen ? 'إخفاء اللقطات' : 'معاينة'}</button>
+          <button type="button" class="ghost-btn" onclick="sbApplyOpenTvTemplate('${escapeHtml(item.id)}')">تعبئة</button>
+          <button type="button" class="primary-btn" onclick="sbCreateFromOpenTv('${escapeHtml(item.id)}')">إنشاء للمودل</button>
+        </div>
       </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function sbApplyOpenTvTemplate(id) {
@@ -3268,7 +3344,7 @@ async function sbCreateFromOpenTv(id) {
 // Inline handlers in the markup and the other files resolve these through
 // the global scope; everything NOT listed here is private to this module.
 Object.assign(globalThis, {
-  sbFilterOpenTv, sbApplyOpenTvTemplate, sbCreateFromOpenTv, sbToggleOpenTvBox,
+  sbFilterOpenTv, sbApplyOpenTvTemplate, sbCreateFromOpenTv, sbToggleOpenTvBox, sbToggleOpenTvPreview,
   sbSetTake,
   sbToggleSwitchHelp, sbSyncBriefGates, sbRestill, sbNewTake, sbStillsFirstSync,
   sbApproveAllStills, sbKeepAllUngraded,

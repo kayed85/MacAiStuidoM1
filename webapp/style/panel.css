@@ -22421,3 +22421,38 @@ html[data-theme="light"] .is2-pin-sz.on {
   border-radius: 6px;
   cursor: pointer;
 }
+
+.sb-opentv-guide {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  opacity: 0.82;
+}
+.sb-opentv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.sb-opentv-pill {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255,255,255,0.07);
+  opacity: 0.85;
+}
+.sb-opentv-preview {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0,0,0,0.22);
+  border: 1px solid var(--border, rgba(255,255,255,0.08));
+  font-size: 11px;
+  line-height: 1.4;
+}
+.sb-opentv-preview-shot {
+  margin-bottom: 4px;
+}
+.sb-opentv-preview-shot:last-child {
+  margin-bottom: 0;
+}
