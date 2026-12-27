@@ -1,0 +1,200 @@
+{
+  "featured_cases": [
+    {
+      "id": "case-neon-rain",
+      "category": "short-drama",
+      "title": "Neon Rain · Cyber Suspense Drama",
+      "subtitle": "AI Director + Keyframe + H3 Motion + TTS + Stitch",
+      "prompts": [
+        "云海悬崖之巅，白衣青锋剑修陆沉孤身挡在护山大阵前，漫天赤雷压境，他抬手御剑破开云海。",
+        "Vertical 9:16 Chinese xianxia motion comic illustration, young white-robed swordsman standing on misty cliff edge facing crimson lightning clouds, glowing jade flying sword hovering behind, crisp ink linework"
+      ]
+    },
+    {
+      "id": "case-cyber-changan",
+      "category": "comic-drama",
+      "title": "Cyber Chang'an · Guofeng Motion Comic",
+      "subtitle": "2 Comic Panels + H3 / MAGI-2 Motion + Voiceover",
+      "prompts": [
+        "云海悬崖之巅，白衣青锋剑修陆沉孤身挡在护山大阵前，漫天赤雷压境，他抬手御剑破开云海。",
+        "Vertical 9:16 Chinese xianxia motion comic illustration, young white-robed swordsman standing on misty cliff edge facing crimson lightning clouds, glowing jade flying sword hovering behind, crisp ink linework",
+        "Vertical 9:16 dramatic xianxia anime panel, hundreds of luminous cyan spirit swords parting dark storm clouds above ancient mountain temple, golden rune array glowing in the sky",
+        "White robes billowing fiercely in mountain wind, glowing sword vibrating with cyan energy, slow crane push-in."
+      ]
+    },
+    {
+      "id": "case-xianxia-sword",
+      "category": "comic-drama",
+      "title": "Cloudbreaker · Xianxia Motion Comic",
+      "subtitle": "Cliff Swordsman + Spirit Blade Array + Voiceover",
+      "prompts": [
+        "云海悬崖之巅，白衣青锋剑修陆沉孤身挡在护山大阵前，漫天赤雷压境，他抬手御剑破开云海。",
+        "Vertical 9:16 Chinese xianxia motion comic illustration, young white-robed swordsman standing on misty cliff edge facing crimson lightning clouds, glowing jade flying sword hovering behind, crisp ink linework",
+        "Vertical 9:16 dramatic xianxia anime panel, hundreds of luminous cyan spirit swords parting dark storm clouds above ancient mountain temple, golden rune array glowing in the sky",
+        "White robes billowing fiercely in mountain wind, glowing sword vibrating with cyan energy, slow crane push-in.",
+        "Hundreds of glowing swords streak across dark clouds tearing open a golden beam of sunlight.",
+        "此山之后乃人间烟火，今日雷劫再重，我自一剑挡之。"
+      ]
+    },
+    {
+      "id": "case-twist-revenge",
+      "category": "short-drama",
+      "title": "Black Card Reveal · Urban Twist Drama",
+      "subtitle": "3-Sec Hook + Identity Reveal + Dialogue Cut",
+      "prompts": [
+        "高级宴会厅内，众人嘲笑穿风衣的女主苏清浅，下一秒酒店董事长推门鞠躬递上黑卡，全场鸦雀无声。",
+        "Vertical 9:16 glossy modern C-drama still, luxury crystal chandelier ballroom, poised young East Asian woman in minimalist trench coat standing calmly amid shocked guests, warm golden key light",
+        "Vertical 9:16 cinematic close-up, confident young East Asian woman raising a sleek matte-black titanium VIP card as spotlight hits her face, sharp eye contact, luxury hotel bokeh",
+        "Smooth cinematic push-in toward the calm protagonist as guests turn their heads in shock.",
+        "Subtle confident smile as she lifts the black card, golden light glints across the edge.",
+        "不好意思，这座酒店从今天起，姓苏。"
+      ]
+    },
+    {
+      "id": "case-digital-lipsync",
+      "category": "workflow",
+      "title": "Digital Human Lip-Sync",
+      "subtitle": "Portrait + Base Motion + TTS + Lip-Sync Cut",
+      "prompts": [
+        "赤色沙暴席卷废弃核电铁穹，锈迹斑驳的重型机甲「赤隼-07」开启胸甲推进器，逆风迈向地平线上的巨型哨塔。",
+        "Widescreen 16:9 sci-fi graphic novel still, weathered crimson heavy mecha walking through raging orange sandstorm toward a colossal ruined tower, dramatic backlight, painterly ink detail"
+      ]
+    },
+    {
+      "id": "case-ab-compare",
+      "category": "commercial",
+      "title": "H3 vs HappyWan A/B Compare",
+      "subtitle": "1 Keyframe -> Parallel H3 & HappyWan Comparison",
+      "prompts": [
+        "赤色沙暴席卷废弃核电铁穹，锈迹斑驳的重型机甲「赤隼-07」开启胸甲推进器，逆风迈向地平线上的巨型哨塔。",
+        "Widescreen 16:9 sci-fi graphic novel still, weathered crimson heavy mecha walking through raging orange sandstorm toward a colossal ruined tower, dramatic backlight, painterly ink detail",
+        "Heavy mecha stomps forward through swirling amber dust, reactor core ignites blue, low-angle tracking shot.",
+        "Heavy mechanical footsteps, howling desert sandstorm, deep turbine ignition rumble."
+      ]
+    },
+    {
+      "id": "case-mecha-wasteland",
+      "category": "comic-drama",
+      "title": "Iron Dome · Mecha Wasteland Comic",
+      "subtitle": "Widescreen Mecha Keyframe + Sandstorm Motion + SFX",
+      "prompts": [
+        "赤色沙暴席卷废弃核电铁穹，锈迹斑驳的重型机甲「赤隼-07」开启胸甲推进器，逆风迈向地平线上的巨型哨塔。",
+        "Widescreen 16:9 sci-fi graphic novel still, weathered crimson heavy mecha walking through raging orange sandstorm toward a colossal ruined tower, dramatic backlight, painterly ink detail",
+        "Heavy mecha stomps forward through swirling amber dust, reactor core ignites blue, low-angle tracking shot.",
+        "Heavy mechanical footsteps, howling desert sandstorm, deep turbine ignition rumble."
+      ]
+    },
+    {
+      "id": "case-midnight-call",
+      "category": "short-drama",
+      "title": "Midnight Call · Psychological Thriller",
+      "subtitle": "Atmospheric Push-In + Whisper VO + Vertical Cut",
+      "prompts": [
+        "凌晨三点的空荡地铁末班车，女主手机突然亮起自己发来的未读语音：“别在下一站下车，门外站着的不是你。”",
+        "Vertical 9:16 cinematic thriller still, lone young woman inside flickering fluorescent empty late-night subway car staring at glowing phone screen, eerie reflections in dark window glass, 35mm film look",
+        "Subway overhead lights flicker subtly, slow tense zoom toward her startled reflection in the dark window.",
+        "别在下一站下车……站台玻璃里倒映的，不是你的影子。"
+      ]
+    }
+  ],
+  "community_templates": [
+    {
+      "id": "tpl-neon-rain",
+      "kind": "short-drama",
+      "aspect_ratio": "9:16",
+      "title": "Neon Rain · 9:16 Cyber Suspense Short Drama",
+      "subtitle": "Complete 3-shot drama DAG: Nano Banana 3 frames + MiniMax H3 ($0.015/s) + Gemini TTS + video editing",
+      "prompts": [
+        "霓虹雨夜都市悬疑短剧：凌晨两点暴雨街巷，侦探林夜收到失踪妹妹的加密定位芯片，黑客少女苏晚撑着半透明伞现身警告：别相信记忆。",
+        "雨夜霓虹街头，身穿深黑风衣的冷峻东亚男侦探撑伞停步回头，潮湿柏油路面反射青蓝与琥珀霓虹光斑，35mm电影感，9:16 竖屏构图",
+        "镜头缓慢向侦探眼部推近，细密雨丝斜落，风衣下摆随风轻晃，霓虹倒影在积水路面荡漾",
+        "三年前那场雨夜，失踪的并不是一个人，而是整段被抹去的记忆。",
+        "国风赛博漫剧《赛博长安》：朱雀大街全息灯笼下，玄墨唐装机械臂剑客沈清迎战机关傀儡。"
+      ]
+    },
+    {
+      "id": "tpl-cyber-changan",
+      "kind": "comic-drama",
+      "aspect_ratio": "9:16",
+      "title": "Cyber ChangAn · Guofeng Motion Comic",
+      "subtitle": "Character consistency + GPT Image 2.5 Flare ($0.003/img) + HappyWan ($0.045/s) + voiceover",
+      "prompts": [
+        "国风赛博漫剧《赛博长安》：朱雀大街全息灯笼下，玄墨唐装机械臂剑客沈清迎战机关傀儡。",
+        "国风赛博漫剧厚涂插画，玄墨金纹唐装剑客立于朱雀大街飞檐之上，左臂精密机械义体泛起青铜微光，全息灯笼矩阵闪烁",
+        "剑客披风猎猎作响，青铜机械臂亮起灵纹光束，镜头环绕推进，漫剧打击顿挫感"
+      ]
+    }
+  ],
+  "categories": [
+    {
+      "id": "short-drama",
+      "name": "Short Drama (9:16)",
+      "structure": [
+        "3-Second Hook",
+        "Setup & Conflict",
+        "Twist / Payoff",
+        "Cliffhanger / CTA"
+      ]
+    },
+    {
+      "id": "comic-drama",
+      "name": "Motion Comic",
+      "structure": [
+        "High-Energy Opening Panel",
+        "Character Reveal",
+        "Skill / Twist Burst",
+        "Next-Episode Hook"
+      ]
+    },
+    {
+      "id": "commercial",
+      "name": "Product Commercial (15s 9:16)",
+      "structure": [
+        "Pain / Wonder Hook (0-3s)",
+        "Hero Product Macro (3-7s)",
+        "Scene Comparison / Proof (7-12s)",
+        "Brand Endcard & CTA (12-15s)"
+      ]
+    },
+    {
+      "id": "game-ad",
+      "name": "Game Ad / Trailer",
+      "structure": [
+        "Fail / Choice Hook",
+        "Power-Up Showcase",
+        "Boss / Twist",
+        "Strong CTA Landing"
+      ]
+    },
+    {
+      "id": "pet-ip",
+      "name": "Pet IP",
+      "structure": [
+        "Cute Contrast Freeze",
+        "Daily Mishap",
+        "Heartwarming Twist",
+        "Signature Ending"
+      ]
+    },
+    {
+      "id": "music-mv",
+      "name": "Music Video / MV",
+      "structure": [
+        "Mood Intro",
+        "Beat-Synced Entry",
+        "Chorus Montage",
+        "Fade Out"
+      ]
+    },
+    {
+      "id": "workflow",
+      "name": "Multi-Track Workflow",
+      "structure": [
+        "Script / Assets Input",
+        "Parallel Generation",
+        "AV Sync & Lip-Sync",
+        "Final Stitch"
+      ]
+    }
+  ]
+}
