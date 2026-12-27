@@ -80,8 +80,10 @@ def main() -> None:
     env["PHOSPHENE_NO_BROWSER"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
 
+    env_py = ROOT / "ltx-2-mlx" / "env" / "bin" / "python"
+    panel_py = env_py if env_py.is_file() else PYTHON
     panel_proc = subprocess.Popen(
-        [str(PYTHON), str(ROOT / "mlx_ltx_panel.py")],
+        [str(panel_py), str(ROOT / "mlx_ltx_panel.py")],
         cwd=str(ROOT),
         env=env,
         stdout=subprocess.DEVNULL,
