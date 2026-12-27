@@ -85,6 +85,19 @@
       ]
     },
     {
+      "id": "case-talking-fruit",
+      "category": "short-drama",
+      "aspect_ratio": "9:16",
+      "title": "Talking Cute Fruit · 3D Pixar-Style Character",
+      "subtitle": "Expressive Talking Strawberry & Mango + Lip-Sync + Comedy Cut",
+      "prompts": [
+        "Vertical 9:16 3D animated Pixar-style macro shot inside a bright cozy kitchen, a cute chubby red strawberry with big expressive glossy eyes, tiny arms, and a cheerful face looking directly at the camera and speaking excitedly with natural mouth movement, soft morning sunlight, shallow depth of field",
+        "Vertical 9:16 3D animated close-up on a kitchen cutting board, a sassy golden mango character with expressive eyebrows and tiny hands gesturing dramatically as it replies to the strawberry, vibrant juicy textures, warm cinematic rim lighting",
+        "Vertical 9:16 3D animated two-shot of the cute strawberry and golden mango standing side by side on a marble counter, laughing together with exaggerated facial expressions and playful bounce, crisp studio lighting",
+        "Vertical 9:16 3D animated reaction close-up, the cute strawberry widening its eyes in comical shock and winking at the camera, vibrant colors, crisp fur and seed micro-details"
+      ]
+    },
+    {
       "id": "case-midnight-call",
       "category": "short-drama",
       "title": "Midnight Call · Psychological Thriller",
