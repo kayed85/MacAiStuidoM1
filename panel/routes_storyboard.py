@@ -501,6 +501,7 @@ def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
     board = P.storyboard.new_storyboard(bid, name, shots=shots, policy=policy)
     board["engine_mode"] = engine_mode
     board["concept"] = str(wf.get("description") or name)
+    board["anchor_stills"] = True
     board = P._sb_normalize(board)
     P.storyboard.save_storyboard(P.STATE_DIR, board)
     h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})
@@ -587,10 +588,15 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
     out_shots = []
     try:
         for idx, s in enumerate(shots[:8]):
+            prev_hint = (
+                f"Maintain strict visual continuity (exact same character face, outfit, product, and lighting) from the previous shot: {out_shots[-1][:180]}\n"
+                if out_shots else ""
+            )
             if playbook:
                 combined = (
                     f"Act as a film director following these style rules (do NOT mention nodes, DAGs, software, or OpenTV):\n"
-                    f"{playbook[:550]}\n\n"
+                    f"{playbook[:500]}\n\n"
+                    f"{prev_hint}"
                     f"Write Shot {idx + 1} visual prompt in English for this user concept: {instruction}\n"
                     f"Role of this shot: {s}\n"
                     f"Output ONLY one vivid visual video prompt describing subject, setting, lighting, and camera motion."
@@ -598,7 +604,8 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
             else:
                 combined = (
                     f"Apply this modification: {instruction}. "
-                    f"Keep the cinematic framing and camera motion. "
+                    f"{prev_hint}"
+                    f"Keep the exact same character, product, outfit, and cinematic camera motion. "
                     f"Output one concise English prompt.\nShot {idx + 1}: {s}"
                 )
             res = P.HELPER.run({
@@ -764,6 +771,7 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     board["engine_mode"] = engine_mode
     board["concept"] = subtitle or title
     board["opentv_template_id"] = tid
+    board["anchor_stills"] = True
     board = P._sb_normalize(board)
     P.storyboard.save_storyboard(P.STATE_DIR, board)
     h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})
