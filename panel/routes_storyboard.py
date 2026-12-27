@@ -317,6 +317,29 @@ def get_storyboard_opentv_templates(h, parsed) -> None:
     })
 
 
+@get("/storyboard/opentv-media")
+def get_storyboard_opentv_media(h, parsed) -> None:
+    import mimetypes
+    from pathlib import Path
+    rel = (P.parse_qs(parsed.query).get("file") or [""])[0].strip().lstrip("/")
+    if not rel or ".." in rel:
+        h.send_error(400)
+        return
+    base = (Path(__file__).resolve().parent.parent / "opentv_library").resolve()
+    target = (base / rel).resolve()
+    if base not in target.parents or not target.is_file():
+        h.send_error(404)
+        return
+    ctype, _ = mimetypes.guess_type(str(target))
+    data = target.read_bytes()
+    h.send_response(200)
+    h.send_header("Content-Type", ctype or "application/octet-stream")
+    h.send_header("Content-Length", str(len(data)))
+    h.send_header("Cache-Control", "public, max-age=3600")
+    h.end_headers()
+    h.wfile.write(data)
+
+
 @post("/storyboard/opentv-create")
 def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     _rb = h._read_form_body()

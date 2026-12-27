@@ -3163,50 +3163,75 @@ const _OTV_AR_META = {
   'case-neon-rain': {
     ar: 'دراما غموض في ليلة ممطرة: مقاتل/بطل يواجه عاصفة وبرق أحمر على حافة جبل مع إضاءة نيون وسيف مضيء.',
     aspect: '9:16 عمودي',
+    video: 'examples/short-drama-neon-rain/final.mp4',
+    poster: 'examples/short-drama-neon-rain/thumb-1.webp',
   },
   'case-cyber-changan': {
     ar: 'أنمي/كوميك متحرك: مبارز برداء أبيض وسط الضباب والبرق يطلق مئات السيوف المضيئة فوق معبد قديم.',
     aspect: '9:16 عمودي',
+    video: 'examples/comic-drama-cyber-changan/final.mp4',
+    poster: 'examples/comic-drama-cyber-changan/thumb-1.webp',
   },
   'case-xianxia-sword': {
     ar: 'مقطع كوميك خيالي ملحمي: محارب يصد عاصفة رعدية بمصفوفة سيوف طائرة مع لقطة كاميرا صاعدة.',
     aspect: '9:16 عمودي',
+    video: 'examples/comic-drama-cyber-changan/final.mp4',
+    poster: 'skills/opentv-comic-drama/assets/cover.webp',
   },
   'case-twist-revenge': {
     ar: 'دراما قصيرة (تويست): في قاعة فخمة الجميع يسخر من البطلة، ثم ترفع بطاقة VIP سوداء وسط دهشة الحضور.',
     aspect: '9:16 عمودي',
+    poster: 'skills/short-drama-hook-rewriter/assets/cover.webp',
   },
   'case-digital-lipsync': {
     ar: 'مشهد خيال علمي: آلي ثقيل (Mecha) يسير وسط عاصفة رملية حمراء باتجاه برج ضخم مدمر.',
     aspect: '16:9 أفقي',
+    poster: 'skills/character-casting-turnaround/assets/cover.webp',
   },
   'case-ab-compare': {
     ar: 'إعلان/أكشن خيال علمي: آلي مدرع يشتعل مفاعله الأزرق ويتقدم وسط الغبار مع تتبع كاميرا منخفض.',
     aspect: '16:9 أفقي',
+    poster: 'skills/prompt-diagnose-aspect-reframe/assets/cover.webp',
   },
   'case-mecha-wasteland': {
     ar: 'كوميك خيال علمي عريض: آلي حربي في صحراء عاصفة يشغل محركاته نحو برج عملاق.',
     aspect: '16:9 أفقي',
+    poster: 'skills/anime-keyframe-motion-director/assets/cover.webp',
   },
   'case-midnight-call': {
     ar: 'تشويق نفسي (3 فجراً): فتاة وحيدة في مترو فارغ ومضاء بإضاءة متقطعة تحدق في رسالة غامضة على هاتفها.',
     aspect: '9:16 عمودي',
+    poster: 'skills/cinematic-shot-designer/assets/cover.webp',
   },
   'tpl-neon-rain': {
     ar: 'دراما قصيرة 3 لقطات: محقق في شارع نيون ممطر يتلقى شريحة مشفرة مع تقريب بطيء للعينين وانعكاس المطر.',
     aspect: '9:16 عمودي',
+    video: 'examples/short-drama-neon-rain/final.mp4',
+    poster: 'examples/short-drama-neon-rain/thumb-1.webp',
   },
   'tpl-cyber-changan': {
     ar: 'كوميك سايبربانك شرقي: مقاتل بذراع ميكانيكية مضيئة فوق أسطح مدينة مضاءة بالفوانيس الهولوغرامية.',
     aspect: '9:16 عمودي',
+    video: 'examples/comic-drama-cyber-changan/final.mp4',
+    poster: 'examples/comic-drama-cyber-changan/thumb-1.webp',
   },
-  'short-drama': { ar: 'قالب دراما قصيرة (4 مراحل): خطاف أول 3 ثوانٍ ← صراع ← مفاجأة ← نهاية مشوقة.', aspect: '9:16 عمودي' },
-  'comic-drama': { ar: 'قالب كوميك متحرك (4 مراحل): لوحة افتتاحية قوية ← ظهور الشخصية ← ذروة الحركة ← تشويق.', aspect: '9:16 عمودي' },
-  'commercial': { ar: 'قالب إعلان منتج 15 ثانية: جذب الانتباه ← لقطة ماكرو للمنتج ← إثبات/مقارنة ← دعوة للشراء.', aspect: '9:16 عمودي' },
-  'game-ad': { ar: 'قالب إعلان لعبة: بداية تحدي ← استعراض القوة ← مواجهة الزعيم ← نهاية قوية.', aspect: '16:9 أفقي' },
-  'pet-ip': { ar: 'قالب فيديو حيوانات أليفة: لقطة لطيفة ← موقف طريف ← تحول دافئ ← خاتمة مميزة.', aspect: '9:16 عمودي' },
-  'music-mv': { ar: 'قالب فيديو كليب: مقدمة جوية ← دخول على الإيقاع ← مونتاج الكورس ← ختام.', aspect: '16:9 أفقي' },
-  'workflow': { ar: 'سير عمل متعدد المسارات: إدخال الفكرة/الصور ← توليد متوازٍ ← مزامنة صوت وشفاه ← دمج نهائي.', aspect: '16:9 أفقي' },
+  'short-drama': {
+    ar: 'قالب دراما قصيرة (4 مراحل): خطاف أول 3 ثوانٍ ← صراع ← مفاجأة ← نهاية مشوقة.',
+    aspect: '9:16 عمودي',
+    video: 'examples/short-drama-neon-rain/final.mp4',
+    poster: 'examples/short-drama-neon-rain/thumb-1.webp',
+  },
+  'comic-drama': {
+    ar: 'قالب كوميك متحرك (4 مراحل): لوحة افتتاحية قوية ← ظهور الشخصية ← ذروة الحركة ← تشويق.',
+    aspect: '9:16 عمودي',
+    video: 'examples/comic-drama-cyber-changan/final.mp4',
+    poster: 'examples/comic-drama-cyber-changan/thumb-1.webp',
+  },
+  'commercial': { ar: 'قالب إعلان منتج 15 ثانية: جذب الانتباه ← لقطة ماكرو للمنتج ← إثبات/مقارنة ← دعوة للشراء.', aspect: '9:16 عمودي', poster: 'skills/commerce-ugc-15s-ad/assets/cover.webp' },
+  'game-ad': { ar: 'قالب إعلان لعبة: بداية تحدي ← استعراض القوة ← مواجهة الزعيم ← نهاية قوية.', aspect: '16:9 أفقي', poster: 'skills/game-pv-trailer-builder/assets/cover.webp' },
+  'pet-ip': { ar: 'قالب فيديو حيوانات أليفة: لقطة لطيفة ← موقف طريف ← تحول دافئ ← خاتمة مميزة.', aspect: '9:16 عمودي', poster: 'skills/opentv-short-drama/assets/cover.webp' },
+  'music-mv': { ar: 'قالب فيديو كليب: مقدمة جوية ← دخول على الإيقاع ← مونتاج الكورس ← ختام.', aspect: '16:9 أفقي', poster: 'skills/music-mv-beat-storyboard/assets/cover.webp' },
+  'workflow': { ar: 'سير عمل متعدد المسارات: إدخال الفكرة/الصور ← توليد متوازٍ ← مزامنة صوت وشفاه ← دمج نهائي.', aspect: '16:9 أفقي', poster: 'skills/opentv-director/assets/cover.webp' },
 };
 
 async function sbLoadOpenTvTemplates() {
@@ -3281,9 +3306,13 @@ function sbRenderOpenTvTemplates() {
         ${prompts.map((p, i) => `<div class="sb-opentv-preview-shot"><b>لقطة ${i + 1}:</b> ${escapeHtml(p)}</div>`).join('')}
       </div>
     ` : '';
+    const mediaHtml = meta.video
+      ? `<div class="sb-opentv-media"><video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" ${meta.poster ? `poster="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}"` : ''} controls muted loop playsinline preload="metadata"></video></div>`
+      : (meta.poster ? `<div class="sb-opentv-media"><img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${escapeHtml(item.title || item.id)}" loading="lazy"></div>` : '');
     return `
       <div class="sb-opentv-card">
         <div>
+          ${mediaHtml}
           <div class="sb-opentv-card-title">${escapeHtml(item.title || item.id)}</div>
           <div class="sb-opentv-meta">
             <span class="sb-opentv-pill">${escapeHtml(aspect)}</span>

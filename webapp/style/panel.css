@@ -22456,3 +22456,19 @@ html[data-theme="light"] .is2-pin-sz.on {
 .sb-opentv-preview-shot:last-child {
   margin-bottom: 0;
 }
+
+.sb-opentv-media {
+  width: 100%;
+  height: 120px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #0b0c10;
+  margin-bottom: 6px;
+}
+.sb-opentv-media video,
+.sb-opentv-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
