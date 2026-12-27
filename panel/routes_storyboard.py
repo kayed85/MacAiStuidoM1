@@ -570,10 +570,10 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
             playbook = ""
     if playbook and len(shots) <= 1:
         shots = [
-            f"Shot 1 (Opening Hook): {instruction}",
-            f"Shot 2 (Hero / Main Action): {instruction}",
-            f"Shot 3 (Detail / Climax): {instruction}",
-            f"Shot 4 (Closing Reveal): {instruction}",
+            f"Shot 1 (Opening Hook — 0-3s): Medium shot, eye-catching start of: {instruction}",
+            f"Shot 2 (Macro / Detail Close-Up — 3-7s): Tight close-up focusing on the product/subject texture and details for: {instruction}",
+            f"Shot 3 (Action / Lifestyle Angle — 7-12s): Different camera angle (side tracking or over-the-shoulder) showing movement and use for: {instruction}",
+            f"Shot 4 (Hero Closing Reveal — 12-15s): Confident hero framing toward camera, final showcase and ending for: {instruction}",
         ]
     elif not shots:
         shots = [instruction]
@@ -589,23 +589,24 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
     try:
         for idx, s in enumerate(shots[:8]):
             prev_hint = (
-                f"Maintain strict visual continuity (exact same character face, outfit, product, and lighting) from the previous shot: {out_shots[-1][:180]}\n"
+                f"Keep the SAME character, outfit, product, and location from Shot {idx}, "
+                f"but CHANGE the camera framing, angle, and action so this shot advances the story instead of repeating Shot {idx}.\n"
                 if out_shots else ""
             )
             if playbook:
                 combined = (
                     f"Act as a film director following these style rules (do NOT mention nodes, DAGs, software, or OpenTV):\n"
-                    f"{playbook[:500]}\n\n"
+                    f"{playbook[:450]}\n\n"
                     f"{prev_hint}"
-                    f"Write Shot {idx + 1} visual prompt in English for this user concept: {instruction}\n"
-                    f"Role of this shot: {s}\n"
-                    f"Output ONLY one vivid visual video prompt describing subject, setting, lighting, and camera motion."
+                    f"Write Shot {idx + 1} of {len(shots[:8])} in English for this concept: {instruction}\n"
+                    f"REQUIRED CAMERA & BEAT FOR THIS SHOT: {s}\n"
+                    f"Output ONLY one vivid visual video prompt with a distinct camera angle and progression."
                 )
             else:
                 combined = (
                     f"Apply this modification: {instruction}. "
                     f"{prev_hint}"
-                    f"Keep the exact same character, product, outfit, and cinematic camera motion. "
+                    f"Keep the exact same character, product, and outfit, but use a distinct camera angle for this shot. "
                     f"Output one concise English prompt.\nShot {idx + 1}: {s}"
                 )
             res = P.HELPER.run({
