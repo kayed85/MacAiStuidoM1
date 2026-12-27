@@ -587,43 +587,50 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
     P.gpu_gate_mark("enhance")
     out_shots = []
     try:
-        for idx, s in enumerate(shots[:8]):
-            prev_hint = (
-                f"Keep the SAME character, outfit, product, and location from Shot {idx}, "
-                f"but CHANGE the camera framing, angle, and action so this shot advances the story instead of repeating Shot {idx}.\n"
-                if out_shots else ""
-            )
-            if playbook:
-                combined = (
-                    f"Act as a film director following these style rules (do NOT mention nodes, DAGs, software, or OpenTV):\n"
-                    f"{playbook[:450]}\n\n"
-                    f"{prev_hint}"
-                    f"Write Shot {idx + 1} of {len(shots[:8])} in English for this concept: {instruction}\n"
-                    f"REQUIRED CAMERA & BEAT FOR THIS SHOT: {s}\n"
-                    f"Output ONLY one vivid visual video prompt with a distinct camera angle and progression."
-                )
-            else:
-                combined = (
-                    f"Apply this modification: {instruction}. "
-                    f"{prev_hint}"
-                    f"Keep the exact same character, product, and outfit, but use a distinct camera angle for this shot. "
-                    f"Output one concise English prompt.\nShot {idx + 1}: {s}"
-                )
+        if playbook:
+            # Translate/expand user concept ONCE so character, outfit, and product stay identical
             res = P.HELPER.run({
                 "action": "enhance_prompt",
-                "id": f"rw-{int(P.time.time() * 1000)}-{idx}",
+                "id": f"rw-{int(P.time.time() * 1000)}-base",
                 "params": {
-                    "prompt": combined,
+                    "prompt": instruction,
                     "mode": mode,
-                    "seed": 10 + idx,
+                    "seed": 10,
                     "aspect": str(payload.get("aspect") or ""),
                     "preserve_tokens": [],
                     "translate": True,
                     "lora_notes": [],
                 },
             }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
-            enh = (res.get("enhanced") or "").strip() if isinstance(res, dict) else ""
-            out_shots.append(enh or s)
+            base = ((res.get("enhanced") or "").strip() if isinstance(res, dict) else "") or instruction
+            out_shots = [
+                f"Shot 1 (Opening Hook · 0-3s): Dynamic medium opening shot. {base}",
+                f"Shot 2 (Product Macro · 3-7s): Tight macro close-up focusing ONLY on the product/handbag in hand — crisp material texture, stitching, and details under warm natural sunlight, shallow depth of field, slow smooth camera pan.",
+                f"Shot 3 (Lifestyle Tracking · 7-12s): Smooth side-tracking medium shot from a different angle as the exact same person in the same outfit moves naturally through the same setting while showcasing the product.",
+                f"Shot 4 (Hero Reveal · 12-15s): Confident front-facing close-up toward camera, holding the product clearly in foreground with warm rim light to deliver the final line. {base}",
+            ]
+        else:
+            for idx, s in enumerate(shots[:8]):
+                combined = (
+                    f"Apply this modification: {instruction}. "
+                    f"Keep the exact same character, product, and outfit, but use a distinct camera angle for this shot. "
+                    f"Output one concise English prompt.\nShot {idx + 1}: {s}"
+                )
+                res = P.HELPER.run({
+                    "action": "enhance_prompt",
+                    "id": f"rw-{int(P.time.time() * 1000)}-{idx}",
+                    "params": {
+                        "prompt": combined,
+                        "mode": mode,
+                        "seed": 10 + idx,
+                        "aspect": str(payload.get("aspect") or ""),
+                        "preserve_tokens": [],
+                        "translate": True,
+                        "lora_notes": [],
+                    },
+                }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
+                enh = (res.get("enhanced") or "").strip() if isinstance(res, dict) else ""
+                out_shots.append(enh or s)
     except Exception as exc:
         h._json({"ok": False, "error": str(exc)}, 500)
         return
