@@ -296,3 +296,135 @@ def post_storyboard_edit_overlay_preview(h, path, qs, ctype) -> None:
     built = P._sbe_overlay_previews_now(bdir, ovs, sedit)
     h._json({"ok": True, "previews": P._sbe_overlay_preview_map(bdir, ovs, sedit),
              "built": built["built"], "failed": built["failed"]})
+
+
+# ====== OpenTV Featured Templates & Director Skills =================
+@get("/storyboard/opentv-templates")
+def get_storyboard_opentv_templates(h, parsed) -> None:
+    try:
+        import opentv_templates
+        data = opentv_templates.load_featured_templates()
+        skills = opentv_templates.list_director_skills()
+    except Exception as exc:                                # noqa: BLE001
+        h._json({"ok": False, "error": str(exc)}, 500)
+        return
+    h._json({
+        "ok": True,
+        "featured_cases": data.get("featured_cases") or [],
+        "community_templates": data.get("community_templates") or [],
+        "categories": data.get("categories") or [],
+        "skills": skills,
+    })
+
+
+@post("/storyboard/opentv-create")
+def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    _body, form = _rb
+
+    def f(name: str, default: str = "") -> str:
+        v = form.get(name, default)
+        if isinstance(v, list):
+            v = v[0] if v else default
+        return (v or "").strip() or default
+
+    tid = f("template_id")
+    if not tid:
+        h._json({"ok": False, "error": "template_id is required"}, 400)
+        return
+
+    try:
+        import opentv_templates
+        data = opentv_templates.load_featured_templates()
+    except Exception as exc:                                # noqa: BLE001
+        h._json({"ok": False, "error": str(exc)}, 500)
+        return
+
+    tpl = None
+    for item in (data.get("featured_cases") or []) + (data.get("community_templates") or []):
+        if item.get("id") == tid:
+            tpl = item
+            break
+    cat = None
+    if tpl is None:
+        for c in (data.get("categories") or []):
+            if c.get("id") == tid:
+                cat = c
+                break
+    if tpl is None and cat is None:
+        h._json({"ok": False, "error": f"Unknown OpenTV template: {tid}"}, 404)
+        return
+
+    req_engine = f("engine", "auto").lower()
+    h3_ok = P._sb_h3_available()
+    if req_engine == "h3" and h3_ok:
+        engine_mode = "h3"
+    elif req_engine == "ltx":
+        engine_mode = "ltx"
+    else:
+        engine_mode = "auto"
+    shot_engine = "h3" if engine_mode == "h3" else "ltx"
+
+    style = f("style", "")
+    cid = f("character_id", "")
+    wardrobe = f("wardrobe", "")
+
+    title = (tpl or cat).get("title") or (tpl or cat).get("name") or tid
+    subtitle = (tpl or {}).get("subtitle") or ""
+    aspect = (tpl or {}).get("aspect_ratio") or ""
+    if not aspect and ((tpl or {}).get("category") in ("short-drama", "comic-drama") or (cat and cat.get("id") in ("short-drama", "comic-drama", "commercial"))):
+        aspect = "9:16"
+
+    cap = P._sb_max_dim()
+    policy = P.storyboard.default_policy()
+    if aspect == "9:16":
+        dw, dh = P.storyboard.fit_canvas(448, 640, cap)
+        fw, fh = P.storyboard.fit_canvas(576, 1024, cap)
+    else:
+        dw, dh = P.storyboard.fit_canvas(policy["draft"]["width"], policy["draft"]["height"], cap)
+        fw, fh = P.storyboard.fit_canvas(policy["final"]["width"], policy["final"]["height"], cap)
+    policy["draft"]["width"], policy["draft"]["height"] = dw, dh
+    policy["final"]["width"], policy["final"]["height"] = fw, fh
+
+    raw_prompts = list((tpl or {}).get("prompts") or [])
+    if cat is not None:
+        beats = list(cat.get("structure") or [])
+        raw_prompts = [f"{title} — {b}: cinematic framing, expressive lighting, smooth camera motion" for b in beats]
+
+    # If the first entry is a CJK logline followed by English shot prompts, keep the shot prompts
+    if len(raw_prompts) > 1 and any(ord(ch) > 0x4E00 for ch in raw_prompts[0]) and any(all(ord(c) < 128 for c in p) for p in raw_prompts[1:]):
+        shot_prompts = [p for p in raw_prompts[1:] if p.strip()]
+    else:
+        shot_prompts = [p for p in raw_prompts if p.strip()]
+
+    if not shot_prompts:
+        shot_prompts = [f"{title}: establishing cinematic shot"]
+
+    shots = []
+    for idx, ptxt in enumerate(shot_prompts, start=1):
+        full_prompt = f"{ptxt}, {style}" if style else ptxt
+        if wardrobe:
+            full_prompt = f"{full_prompt}, wearing {wardrobe}"
+        s = {
+            "uid": P.storyboard.new_shot_uid(),
+            "n": idx,
+            "mode": "character" if (cid and shot_engine == "ltx") else "text",
+            "prompt": full_prompt,
+            "duration_s": 5,
+            "engine": shot_engine,
+        }
+        if cid and shot_engine == "ltx":
+            s["character_id"] = cid
+            s["trigger"] = cid
+        shots.append(s)
+
+    bid = P._sb_new_id(title)
+    board = P.storyboard.new_storyboard(bid, title, shots=shots, policy=policy)
+    board["engine_mode"] = engine_mode
+    board["concept"] = subtitle or title
+    board["opentv_template_id"] = tid
+    board = P._sb_normalize(board)
+    P.storyboard.save_storyboard(P.STATE_DIR, board)
+    h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})

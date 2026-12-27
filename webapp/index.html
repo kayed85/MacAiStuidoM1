@@ -5052,6 +5052,26 @@ The same wizard walks out of frame. Audio: footsteps on leaves." data-i18n-place
         <ul class="row-list sb-boardlist" id="sbBoardListMini"></ul>
       </div>
 
+      <div class="sb-opentv-box" id="sbOpenTvBox">
+        <div class="sb-opentv-head">
+          <div class="sb-opentv-title">
+            <span>OpenTV · Featured Templates</span>
+            <span class="sb-opentv-badge" id="sbOpenTvCount"></span>
+          </div>
+          <button type="button" class="ghost-btn sb-opentv-toggle" id="sbOpenTvToggle" onclick="sbToggleOpenTvBox()">إخفاء</button>
+        </div>
+        <div class="sb-opentv-body" id="sbOpenTvBody">
+          <div class="sb-opentv-cats" id="sbOpenTvCats">
+            <button type="button" class="pill-btn active" data-otv-cat="all" onclick="sbFilterOpenTv('all')">الكل</button>
+            <button type="button" class="pill-btn" data-otv-cat="short-drama" onclick="sbFilterOpenTv('short-drama')">Short Drama</button>
+            <button type="button" class="pill-btn" data-otv-cat="comic-drama" onclick="sbFilterOpenTv('comic-drama')">Motion Comic</button>
+            <button type="button" class="pill-btn" data-otv-cat="commercial" onclick="sbFilterOpenTv('commercial')">Commercial</button>
+            <button type="button" class="pill-btn" data-otv-cat="workflow" onclick="sbFilterOpenTv('workflow')">Workflow</button>
+          </div>
+          <div class="sb-opentv-grid" id="sbOpenTvList"></div>
+        </div>
+      </div>
+
       <div class="composer-card sb-brief" id="sbBrief">
         <textarea class="composer-prompt sb-concept" id="sbConcept" rows="4"
           oninput="sbConceptInput()"

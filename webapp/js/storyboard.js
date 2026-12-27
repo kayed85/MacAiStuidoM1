@@ -227,6 +227,7 @@ function sbInit() {
   }
   sbSetShots(_sbShots, false);
   sbRenderEnginePicker();
+  sbLoadOpenTvTemplates();
   if (typeof refreshManualCharacters === 'function') {
     Promise.resolve(refreshManualCharacters()).then(sbRenderCast).catch(() => sbRenderCast());
   } else { sbRenderCast(); }
@@ -3153,10 +3154,121 @@ document.addEventListener('dragend', () => {
     el.classList.remove('is-dragging', 'sb-drop-before', 'sb-drop-after'));
 });
 
+// ---- OpenTV Featured Templates ---------------------------------------------
+let _sbOpenTvData = null;
+let _sbOpenTvCat = 'all';
+
+async function sbLoadOpenTvTemplates() {
+  const list = sbEl('sbOpenTvList');
+  if (!list) return;
+  if (!_sbOpenTvData) {
+    try {
+      const r = await (await fetch('/storyboard/opentv-templates')).json();
+      if (r && r.ok) _sbOpenTvData = r;
+    } catch (e) {}
+  }
+  sbRenderOpenTvTemplates();
+}
+
+function sbToggleOpenTvBox() {
+  const body = sbEl('sbOpenTvBody');
+  const btn = sbEl('sbOpenTvToggle');
+  if (!body || !btn) return;
+  const hidden = body.hidden;
+  body.hidden = !hidden;
+  btn.textContent = hidden ? 'إخفاء' : 'إظهار';
+}
+
+function sbFilterOpenTv(cat) {
+  _sbOpenTvCat = cat || 'all';
+  document.querySelectorAll('#sbOpenTvCats .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.otvCat === _sbOpenTvCat);
+  });
+  sbRenderOpenTvTemplates();
+}
+
+function _sbOpenTvItems() {
+  if (!_sbOpenTvData) return [];
+  const cases = (_sbOpenTvData.featured_cases || []).map(x => ({ ...x, _cat: x.category || 'workflow' }));
+  const comm = (_sbOpenTvData.community_templates || []).map(x => ({ ...x, _cat: x.kind || 'workflow' }));
+  const cats = (_sbOpenTvData.categories || []).map(c => ({
+    id: c.id,
+    _cat: c.id,
+    title: c.name,
+    subtitle: (c.structure || []).join(' → '),
+    prompts: (c.structure || []).map(s => `${c.name}: ${s}`),
+  }));
+  return [...cases, ...comm, ...cats];
+}
+
+function sbRenderOpenTvTemplates() {
+  const list = sbEl('sbOpenTvList');
+  const badge = sbEl('sbOpenTvCount');
+  if (!list) return;
+  const all = _sbOpenTvItems();
+  const filtered = _sbOpenTvCat === 'all' ? all : all.filter(x => x._cat === _sbOpenTvCat);
+  if (badge) badge.textContent = all.length ? `${filtered.length} قالب` : '';
+  if (!filtered.length) {
+    list.innerHTML = '<div style="font-size:12px;opacity:.65;padding:6px 0">لا توجد قوالب مطابقة.</div>';
+    return;
+  }
+  list.innerHTML = filtered.map(item => `
+    <div class="sb-opentv-card">
+      <div>
+        <div class="sb-opentv-card-title">${escapeHtml(item.title || item.id)}</div>
+        <div class="sb-opentv-card-sub">${escapeHtml(item.subtitle || '')}</div>
+      </div>
+      <div class="sb-opentv-card-actions">
+        <button type="button" class="ghost-btn" onclick="sbApplyOpenTvTemplate('${escapeHtml(item.id)}')">تعبئة الملخص</button>
+        <button type="button" class="primary-btn" onclick="sbCreateFromOpenTv('${escapeHtml(item.id)}')">إنشاء للمودل</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function sbApplyOpenTvTemplate(id) {
+  const item = _sbOpenTvItems().find(x => x.id === id);
+  if (!item) return;
+  const box = sbEl('sbConcept');
+  const prompts = item.prompts || [];
+  const text = `${item.title}\n${item.subtitle ? item.subtitle + '\n' : ''}${prompts.slice(0, 4).join('\n')}`;
+  if (box) {
+    box.value = text.trim();
+    sbConceptInput();
+    box.focus();
+  }
+  phosToast(`تمت تعبئة قالب OpenTV: ${item.title}`);
+}
+
+async function sbCreateFromOpenTv(id) {
+  const fd = new URLSearchParams();
+  fd.set('template_id', id);
+  fd.set('engine', _sbEngineMode || 'auto');
+  fd.set('style', (sbEl('sbStyle') || {}).value || '');
+  fd.set('wardrobe', (sbEl('sbWardrobe') || {}).value || '');
+  if (_sbCastId) fd.set('character_id', _sbCastId);
+  let r;
+  try {
+    r = await (await fetch('/storyboard/opentv-create', { method: 'POST', body: fd })).json();
+  } catch (e) {
+    r = { ok: false, error: String(e) };
+  }
+  if (!r || !r.ok) {
+    phosToast((r && r.error) || 'تعذر إنشاء القصة المصورة من القالب.', { kind: 'danger', duration: 6000 });
+    return;
+  }
+  SB.id = r.id;
+  try { localStorage.setItem('phos_sb_open', SB.id); } catch (e) {}
+  sbShow('plan');
+  sbRenderPlan(r.payload);
+  phosToast(`تم إنشاء القصة المصورة جاهزة لمودل ${_sbEngineMode === 'h3' ? 'Hailuo H3' : 'LTX-2.5'}`);
+}
+
 // ---- published to the page --------------------------------------------------
 // Inline handlers in the markup and the other files resolve these through
 // the global scope; everything NOT listed here is private to this module.
 Object.assign(globalThis, {
+  sbFilterOpenTv, sbApplyOpenTvTemplate, sbCreateFromOpenTv, sbToggleOpenTvBox,
   sbSetTake,
   sbToggleSwitchHelp, sbSyncBriefGates, sbRestill, sbNewTake, sbStillsFirstSync,
   sbApproveAllStills, sbKeepAllUngraded,
