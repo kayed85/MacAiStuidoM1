@@ -551,6 +551,7 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
         payload = {}
     instruction = str(payload.get("instruction") or "").strip()
     skill_id = str(payload.get("skill_id") or "").strip()
+    engine = str(payload.get("engine") or "ltx").strip().lower()
     has_ref = bool(payload.get("has_ref"))
     shots = [str(s or "").strip() for s in (payload.get("shots") or []) if str(s or "").strip()]
     mode = str(payload.get("mode") or "t2v").lower()
@@ -603,12 +604,20 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
                 },
             }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
             base = ((res.get("enhanced") or "").strip() if isinstance(res, dict) else "") or instruction
-            out_shots = [
-                f"Shot 1 (Opening Hook · 0-3s): Dynamic medium opening shot. {base}",
-                f"Shot 2 (Product Macro · 3-7s): Tight macro close-up focusing ONLY on the product/handbag in hand — crisp material texture, stitching, and details under warm natural sunlight, shallow depth of field, slow smooth camera pan.",
-                f"Shot 3 (Lifestyle Tracking · 7-12s): Smooth side-tracking medium shot from a different angle as the exact same person in the same outfit moves naturally through the same setting while showcasing the product.",
-                f"Shot 4 (Hero Reveal · 12-15s): Confident front-facing close-up toward camera, holding the product clearly in foreground with warm rim light to deliver the final line. {base}",
-            ]
+            if engine == "h3":
+                out_shots = [
+                    f"Shot 1 (Opening Hook · 0-3s · H3): Medium shot, natural expressive motion and eye contact. {base}",
+                    f"Shot 2 (Product Macro · 3-7s · H3): Tight close-up focusing ONLY on the product in hand — crisp material texture, stitching, and natural light, gentle pan.",
+                    f"Shot 3 (Lifestyle Tracking · 7-12s · H3): Smooth side-tracking shot from a different angle, same person in same outfit walking naturally with the product.",
+                    f"Shot 4 (Hero Reveal · 12-15s · H3): Front-facing close-up, natural facial expression and clear lip-synced delivery while holding the product in foreground. {base}",
+                ]
+            else:
+                out_shots = [
+                    f"Shot 1 (Opening Hook · 0-3s · LTX): Dynamic medium opening shot, deliberate smooth motion, crisp lighting. {base}",
+                    f"Shot 2 (Product Macro · 3-7s · LTX): Tight macro close-up focusing ONLY on the product/handbag in hand — crisp material texture, stitching, and details under warm natural sunlight, shallow depth of field, slow smooth camera pan.",
+                    f"Shot 3 (Lifestyle Tracking · 7-12s · LTX): Smooth side-tracking medium shot from a different angle as the exact same person in the same outfit moves naturally through the same setting while showcasing the product.",
+                    f"Shot 4 (Hero Reveal · 12-15s · LTX): Confident front-facing close-up toward camera, holding the product clearly in foreground with warm rim light to deliver the final line. {base}",
+                ]
         else:
             for idx, s in enumerate(shots[:8]):
                 combined = (

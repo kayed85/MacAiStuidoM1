@@ -736,6 +736,8 @@ async function otvRunAiEdit(dest, btn) {
   const orig = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'جاري التجهيز...'; }
   try {
+    const engEl = document.getElementById('otvPageEngine');
+    const eng = (engEl && engEl.value) || 'ltx';
     let finalShots = shots;
     if (inst.trim() || item._cat === 'skills') {
       const r = await (await fetch('/prompt/rewrite-shots', {
@@ -747,6 +749,7 @@ async function otvRunAiEdit(dest, btn) {
           aspect: item.aspect_ratio || '9:16',
           skill_id: item._cat === 'skills' ? item.id : '',
           has_ref: !!_otvAiRefPath,
+          engine: eng,
         }),
       })).json();
       if (!r || !r.ok || !Array.isArray(r.shots)) {
@@ -755,8 +758,6 @@ async function otvRunAiEdit(dest, btn) {
       }
       finalShots = r.shots;
     }
-    const engEl = document.getElementById('otvPageEngine');
-    const eng = (engEl && engEl.value) || 'ltx';
     const refPath = _otvAiRefPath;
     otvCloseAiEdit();
     if (dest === 'storyboard') {
