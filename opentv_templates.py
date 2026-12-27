@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LIB_DIR = ROOT / "opentv_library"
 TEMPLATES_PATH = LIB_DIR / "featured_templates.json"
+PROMPT_TEMPLATES_PATH = LIB_DIR / "prompt_templates.json"
 SKILLS_DIR = LIB_DIR / "skills"
 
 
@@ -15,6 +16,14 @@ def load_featured_templates() -> dict:
     if not TEMPLATES_PATH.is_file():
         return {"featured_cases": [], "community_templates": [], "categories": []}
     return json.loads(TEMPLATES_PATH.read_text(encoding="utf-8"))
+
+
+def load_prompt_templates() -> list[dict]:
+    """Return all extracted OpenTV video/image prompt templates."""
+    if not PROMPT_TEMPLATES_PATH.is_file():
+        return []
+    data = json.loads(PROMPT_TEMPLATES_PATH.read_text(encoding="utf-8"))
+    return data if isinstance(data, list) else []
 
 
 def list_director_skills() -> list[dict]:

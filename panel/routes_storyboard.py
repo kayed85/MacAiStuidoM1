@@ -305,6 +305,7 @@ def get_storyboard_opentv_templates(h, parsed) -> None:
         import opentv_templates
         data = opentv_templates.load_featured_templates()
         skills = opentv_templates.list_director_skills()
+        prompt_templates = opentv_templates.load_prompt_templates()
     except Exception as exc:                                # noqa: BLE001
         h._json({"ok": False, "error": str(exc)}, 500)
         return
@@ -314,6 +315,7 @@ def get_storyboard_opentv_templates(h, parsed) -> None:
         "community_templates": data.get("community_templates") or [],
         "categories": data.get("categories") or [],
         "skills": skills,
+        "prompt_templates": prompt_templates,
     })
 
 
@@ -538,7 +540,13 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
             if s.get("id") == tid:
                 skill = s
                 break
+    ptpl = None
     if tpl is None and cat is None and skill is None:
+        for p in opentv_templates.load_prompt_templates():
+            if p.get("id") == tid:
+                ptpl = p
+                break
+    if tpl is None and cat is None and skill is None and ptpl is None:
         h._json({"ok": False, "error": f"Unknown OpenTV template: {tid}"}, 404)
         return
 
@@ -556,10 +564,10 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     cid = f("character_id", "")
     wardrobe = f("wardrobe", "")
 
-    src = tpl or cat or skill
+    src = tpl or cat or skill or ptpl
     title = src.get("title") or src.get("titleEn") or src.get("name") or tid
-    subtitle = src.get("subtitle") or src.get("summaryEn") or ""
-    aspect = (tpl or {}).get("aspect_ratio") or ""
+    subtitle = src.get("subtitle") or src.get("summaryEn") or src.get("summary") or ""
+    aspect = (tpl or {}).get("aspect_ratio") or (ptpl or {}).get("aspect") or ""
     if not aspect and skill is not None:
         ratios = skill.get("aspectRatios") or []
         aspect = ratios[0] if ratios else "9:16"
@@ -588,6 +596,13 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
             f"{sp} — Main action / detail shot, smooth camera movement",
             f"{sp} — Closing reveal shot, clean composition",
         ]
+    elif ptpl is not None:
+        raw_p = str(ptpl.get("prompt") or ptpl.get("summary") or title).strip()
+        lines = [ln.strip() for ln in raw_p.splitlines() if ln.strip().startswith(("Scene:", "Shot ", "[Shot", "Clip "))]
+        if len(lines) >= 2:
+            raw_prompts = lines[:6]
+        else:
+            raw_prompts = [raw_p]
 
     # If the first entry is a CJK logline followed by English shot prompts, keep the shot prompts
     if len(raw_prompts) > 1 and any(ord(ch) > 0x4E00 for ch in raw_prompts[0]) and any(all(ord(c) < 128 for c in p) for p in raw_prompts[1:]):
