@@ -162,14 +162,18 @@ function otvPageRender() {
       <div class="sb-opentv-preview">
         ${prompts.map((p, i) => `<div class="sb-opentv-preview-shot"><b>لقطة ${i + 1}:</b> ${_esc(p)}</div>`).join('')}
       </div>` : '';
+    const isImageTpl = (item._surface === 'image' || item._cat === 'image');
+    const actionBtn = isImageTpl
+      ? `<button type="button" class="primary-btn" onclick="otvPageSendToImage('${_esc(item.id)}')">إرسال للصور (FLUX 3)</button>`
+      : `<button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء بـ ${engLabel}</button>`;
     return `
       <div class="otv-full-card">
         <div>
           ${mediaHtml}
           <div class="otv-full-card-title">${_esc(item.title || item.id)}</div>
           <div class="sb-opentv-meta">
-            <span class="sb-opentv-pill">${_esc(aspect)}</span>
-            <span class="sb-opentv-pill">${shotCount} لقطات</span>
+            <span class="sb-opentv-pill">${isImageTpl ? 'صورة · FLUX 3' : _esc(aspect)}</span>
+            <span class="sb-opentv-pill">${isImageTpl ? 'مودل الصور' : `${shotCount} لقطات`}</span>
           </div>
           <p class="otv-full-card-desc">${_esc(desc)}</p>
           ${previewHtml}
@@ -178,11 +182,27 @@ function otvPageRender() {
           <button type="button" class="ghost-btn" onclick="otvPageTogglePreview('${_esc(item.id)}')">${isOpen ? 'إخفاء' : 'معاينة'}</button>
           <button type="button" class="ghost-btn" onclick="otvOpenAiEdit('${_esc(item.id)}')">تعديل ✨</button>
           <button type="button" class="ghost-btn" onclick="otvPageToWorkflow('${_esc(item.id)}')">Workflow</button>
-          <button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء بـ ${engLabel}</button>
+          ${actionBtn}
         </div>
       </div>
     `;
   }).join('');
+}
+
+function otvPageSendToImage(id) {
+  const item = _otvItems().find(x => x.id === id);
+  if (!item) return;
+  const prompt = ((item.prompts && item.prompts[0]) || item.subtitle || item.title || '').trim();
+  if (typeof workflowSwitch === 'function') workflowSwitch('studio');
+  setTimeout(() => {
+    const inp = document.getElementById('is2PromptInput') || document.getElementById('imgStudioPrompt');
+    if (inp) {
+      inp.value = prompt;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.focus();
+    }
+  }, 60);
+  if (typeof phosToast === 'function') phosToast(`تم إرسال قالب الصورة إلى Images (${item.title})`);
 }
 
 async function otvPageCreate(id) {
@@ -721,7 +741,7 @@ async function otvRunAiEdit(dest, btn) {
 }
 
 Object.assign(globalThis, {
-  templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
+  templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
   otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
   phosEnhanceEl, wfEnhanceNode, wfAiRewriteAll,
