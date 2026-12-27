@@ -39,7 +39,16 @@ function _otvItems() {
     subtitle: (c.structure || []).join(' → '),
     prompts: (c.structure || []).map(s => `${c.name}: ${s}`),
   }));
-  return [...cases, ...comm, ...cats];
+  const skills = (_otvPageData.skills || []).map(s => ({
+    id: s.id,
+    _cat: 'skills',
+    title: s.titleEn || s.id,
+    subtitle: s.summaryEn || '',
+    aspect_ratio: (s.aspectRatios && s.aspectRatios[0]) || '9:16',
+    _poster: s.coverImage ? `skills/${s.id}/${s.coverImage}` : '',
+    prompts: [s.starterPromptEn || s.summaryEn || s.titleEn || s.id],
+  }));
+  return [...cases, ...comm, ...cats, ...skills];
 }
 
 async function templatesPageEnter() {
@@ -84,20 +93,21 @@ function otvPageRender() {
     const prompts = (item.prompts || []).filter(p => String(p).trim());
     const shotCount = prompts.length || 4;
     const isOpen = _otvPageOpenPreviews.has(item.id);
+    const poster = meta.poster || item._poster || '';
     const mediaHtml = meta.video
       ? `<div class="otv-full-media" id="otvMedia_${_esc(item.id)}">
           <div class="otv-media-btns">
             <button type="button" class="otv-media-btn" onclick="otvOpenMediaModal('${_esc(item.id)}')">تكبير ⛶</button>
             <button type="button" class="otv-media-btn" onclick="otvToggleFit('${_esc(item.id)}', this)">ملء</button>
           </div>
-          <video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" ${meta.poster ? `poster="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}"` : ''} controls muted loop playsinline preload="metadata"></video>
+          <video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" ${poster ? `poster="/storyboard/opentv-media?file=${encodeURIComponent(poster)}"` : ''} controls muted loop playsinline preload="metadata"></video>
         </div>`
-      : (meta.poster ? `<div class="otv-full-media" id="otvMedia_${_esc(item.id)}">
+      : (poster ? `<div class="otv-full-media" id="otvMedia_${_esc(item.id)}">
           <div class="otv-media-btns">
             <button type="button" class="otv-media-btn" onclick="otvOpenMediaModal('${_esc(item.id)}')">تكبير ⛶</button>
             <button type="button" class="otv-media-btn" onclick="otvToggleFit('${_esc(item.id)}', this)">ملء</button>
           </div>
-          <img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${_esc(item.title || item.id)}" loading="lazy">
+          <img src="/storyboard/opentv-media?file=${encodeURIComponent(poster)}" alt="${_esc(item.title || item.id)}" loading="lazy">
         </div>` : '');
     const previewHtml = isOpen ? `
       <div class="sb-opentv-preview">
@@ -459,6 +469,7 @@ function otvToggleFit(id, btn) {
 function otvOpenMediaModal(id) {
   const item = _otvItems().find(x => x.id === id);
   const meta = OTV_META[id] || {};
+  const poster = meta.poster || (item && item._poster) || '';
   const modal = document.getElementById('otvMediaModal');
   const title = document.getElementById('otvMediaModalTitle');
   const body = document.getElementById('otvMediaModalBody');
@@ -466,8 +477,8 @@ function otvOpenMediaModal(id) {
   if (title) title.textContent = (item && item.title) || id;
   if (meta.video) {
     body.innerHTML = `<video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" controls autoplay loop playsinline></video>`;
-  } else if (meta.poster) {
-    body.innerHTML = `<img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${_esc((item && item.title) || id)}">`;
+  } else if (poster) {
+    body.innerHTML = `<img src="/storyboard/opentv-media?file=${encodeURIComponent(poster)}" alt="${_esc((item && item.title) || id)}">`;
   }
   modal.hidden = false;
 }

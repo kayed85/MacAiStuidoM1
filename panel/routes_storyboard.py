@@ -532,7 +532,13 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
             if c.get("id") == tid:
                 cat = c
                 break
+    skill = None
     if tpl is None and cat is None:
+        for s in opentv_templates.list_director_skills():
+            if s.get("id") == tid:
+                skill = s
+                break
+    if tpl is None and cat is None and skill is None:
         h._json({"ok": False, "error": f"Unknown OpenTV template: {tid}"}, 404)
         return
 
@@ -550,9 +556,13 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     cid = f("character_id", "")
     wardrobe = f("wardrobe", "")
 
-    title = (tpl or cat).get("title") or (tpl or cat).get("name") or tid
-    subtitle = (tpl or {}).get("subtitle") or ""
+    src = tpl or cat or skill
+    title = src.get("title") or src.get("titleEn") or src.get("name") or tid
+    subtitle = src.get("subtitle") or src.get("summaryEn") or ""
     aspect = (tpl or {}).get("aspect_ratio") or ""
+    if not aspect and skill is not None:
+        ratios = skill.get("aspectRatios") or []
+        aspect = ratios[0] if ratios else "9:16"
     if not aspect and ((tpl or {}).get("category") in ("short-drama", "comic-drama") or (cat and cat.get("id") in ("short-drama", "comic-drama", "commercial"))):
         aspect = "9:16"
 
@@ -571,6 +581,13 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     if cat is not None:
         beats = list(cat.get("structure") or [])
         raw_prompts = [f"{title} — {b}: cinematic framing, expressive lighting, smooth camera motion" for b in beats]
+    elif skill is not None:
+        sp = (skill.get("starterPromptEn") or skill.get("summaryEn") or title).strip()
+        raw_prompts = [
+            f"{sp} — Opening hook shot, strong subject focus, cinematic lighting",
+            f"{sp} — Main action / detail shot, smooth camera movement",
+            f"{sp} — Closing reveal shot, clean composition",
+        ]
 
     # If the first entry is a CJK logline followed by English shot prompts, keep the shot prompts
     if len(raw_prompts) > 1 and any(ord(ch) > 0x4E00 for ch in raw_prompts[0]) and any(all(ord(c) < 128 for c in p) for p in raw_prompts[1:]):
