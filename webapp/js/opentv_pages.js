@@ -70,7 +70,16 @@ function _otvItems() {
   return [...cases, ...comm, ...ptpls, ...cats, ...skills];
 }
 
+function _syncPageEngine(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return 'ltx';
+  const cur = (typeof currentEngine === 'function' && currentEngine() === 'h3') ? 'h3' : 'ltx';
+  sel.value = cur;
+  return cur;
+}
+
 async function templatesPageEnter() {
+  _syncPageEngine('otvPageEngine');
   if (!_otvPageData) {
     try {
       const r = await (await fetch('/storyboard/opentv-templates')).json();
@@ -105,6 +114,8 @@ function otvPageRender() {
     grid.innerHTML = '<div style="opacity:.7;padding:20px">لا توجد قوالب مطابقة.</div>';
     return;
   }
+  const engVal = (document.getElementById('otvPageEngine') || {}).value || 'ltx';
+  const engLabel = engVal === 'h3' ? 'H3' : (engVal === 'ltx' ? 'LTX-2.5' : 'Auto');
   grid.innerHTML = filtered.map(item => {
     const meta = OTV_META[item.id] || {};
     const desc = meta.ar || item.subtitle || '';
@@ -150,7 +161,7 @@ function otvPageRender() {
           <button type="button" class="ghost-btn" onclick="otvPageTogglePreview('${_esc(item.id)}')">${isOpen ? 'إخفاء' : 'معاينة'}</button>
           <button type="button" class="ghost-btn" onclick="otvOpenAiEdit('${_esc(item.id)}')">تعديل ✨</button>
           <button type="button" class="ghost-btn" onclick="otvPageToWorkflow('${_esc(item.id)}')">Workflow</button>
-          <button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء للمودل</button>
+          <button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء بـ ${engLabel}</button>
         </div>
       </div>
     `;
@@ -256,6 +267,8 @@ const WF_PRESETS = {
 };
 
 async function workflowsPageEnter() {
+  const cur = (typeof currentEngine === 'function' && currentEngine() === 'h3') ? 'h3' : 'ltx';
+  if (!_wfCurrent.id) _wfCurrent.engine = cur;
   try {
     const r = await (await fetch('/workflows/list')).json();
     if (r && r.ok) _wfList = r.workflows || [];
@@ -691,7 +704,7 @@ async function otvRunAiEdit(dest, btn) {
 }
 
 Object.assign(globalThis, {
-  templatesPageEnter, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
+  templatesPageEnter, otvPageRender, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
   otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
   phosEnhanceEl, wfEnhanceNode, wfAiRewriteAll,

@@ -425,9 +425,9 @@
         </div>
         <div class="otv-engine-bar">
           <label for="otvPageEngine">المودل:</label>
-          <select id="otvPageEngine" class="sb-input">
-            <option value="ltx">LTX-2.5 (الأسرع + Ingredients)</option>
+          <select id="otvPageEngine" class="sb-input" onchange="otvPageRender()">
             <option value="h3">Hailuo H3 (واقعية + حوار)</option>
+            <option value="ltx">LTX-2.5 (الأسرع + Ingredients)</option>
             <option value="auto">Auto</option>
           </select>
           <span class="sb-opentv-badge" id="otvPageCount"></span>
