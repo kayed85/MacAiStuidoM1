@@ -51,6 +51,10 @@ function _otvItems() {
   const ptpls = (_otvPageData.prompt_templates || []).map(p => {
     const raw = String(p.prompt || p.summary || '').trim();
     const lines = raw.split(/\r?\n/).map(x => x.trim()).filter(x => /^(Scene:|Shot |\[Shot|Clip )/i.test(x));
+    let vurl = p.previewVideoUrl || '';
+    if (vurl.includes('cloudflarestream.com') && vurl.endsWith('/downloads/default.mp4')) {
+      vurl = vurl.replace('/downloads/default.mp4', '/manifest/video.m3u8');
+    }
     return {
       id: p.id,
       _cat: p.surface === 'image' ? 'image' : 'video',
@@ -58,7 +62,7 @@ function _otvItems() {
       title: p.title || p.id,
       subtitle: p.summary || '',
       aspect_ratio: p.aspect || '16:9',
-      _videoUrl: p.previewVideoUrl || '',
+      _videoUrl: vurl,
       _posterUrl: p.previewImageUrl || '',
       prompts: lines.length >= 2 ? lines : [raw || p.title || p.id],
     };
@@ -117,7 +121,7 @@ function otvPageRender() {
             <button type="button" class="otv-media-btn" onclick="otvOpenMediaModal('${_esc(item.id)}')">تكبير ⛶</button>
             <button type="button" class="otv-media-btn" onclick="otvToggleFit('${_esc(item.id)}', this)">ملء</button>
           </div>
-          <video src="${_esc(videoSrc)}" ${posterSrc ? `poster="${_esc(posterSrc)}"` : ''} controls muted loop playsinline preload="metadata"></video>
+          <video src="${_esc(videoSrc)}" ${posterSrc ? `poster="${_esc(posterSrc)}"` : ''} controls muted loop playsinline preload="metadata" onerror="if(this.poster){var im=document.createElement('img');im.src=this.poster;this.replaceWith(im);}"></video>
         </div>`
       : (posterSrc ? `<div class="otv-full-media" id="otvMedia_${_esc(item.id)}">
           <div class="otv-media-btns">
