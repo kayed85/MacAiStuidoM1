@@ -715,6 +715,11 @@ function otvOpenAiEdit(id) {
       : `تخصيص القالب بالصور والفكرة: ${(item && item.title) || id}`;
   }
   if (box) box.value = '';
+  const aspEl = document.getElementById('otvAiAspect');
+  if (aspEl && item) {
+    const defA = String(item.aspect_ratio || ((OTV_META[item.id] || {}).aspect || '')).includes('16:9') ? '16:9' : '9:16';
+    aspEl.value = defA;
+  }
   if (modal) modal.hidden = false;
   if (box) box.focus();
 }
@@ -735,6 +740,8 @@ async function otvRunAiEdit(dest, btn) {
   const shots = (item.prompts || []).filter(p => String(p).trim());
   const orig = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'جاري التجهيز...'; }
+  const aspEl = document.getElementById('otvAiAspect');
+  const chosenAspect = (aspEl && aspEl.value) || '9:16';
   try {
     const engEl = document.getElementById('otvPageEngine');
     const eng = (engEl && engEl.value) || 'ltx';
@@ -746,7 +753,7 @@ async function otvRunAiEdit(dest, btn) {
         body: JSON.stringify({
           instruction: inst,
           shots,
-          aspect: item.aspect_ratio || '9:16',
+          aspect: chosenAspect,
           skill_id: item._cat === 'skills' ? item.id : '',
           has_ref: !!_otvAiRefPath,
           engine: eng,
@@ -768,7 +775,7 @@ async function otvRunAiEdit(dest, btn) {
           name: `${item.title || item.id} (معدّل)`,
           description: inst || item.title,
           engine: eng,
-          aspect: (item.aspect_ratio || '').includes('16:9') ? '16:9' : '9:16',
+          aspect: chosenAspect,
           ref_image: refPath,
           nodes: finalShots.map((p, idx) => ({ prompt: p, duration_s: 5, title: `لقطة ${idx + 1}` })),
         }),
@@ -787,7 +794,7 @@ async function otvRunAiEdit(dest, btn) {
         name: `${item.title || item.id} (معدّل)`,
         description: inst || item.title,
         engine: eng,
-        aspect: (item.aspect_ratio || '').includes('16:9') ? '16:9' : '9:16',
+        aspect: chosenAspect,
         nodes: finalShots.map((p, idx) => ({
           id: 'n_' + (idx + 1) + '_' + Date.now(),
           type: 'video',

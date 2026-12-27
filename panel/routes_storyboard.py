@@ -474,6 +474,9 @@ def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
     if aspect == "9:16":
         dw, dh = P.storyboard.fit_canvas(448, 640, cap)
         fw, fh = P.storyboard.fit_canvas(576, 1024, cap)
+    elif aspect == "1:1":
+        dw, dh = P.storyboard.fit_canvas(512, 512, cap)
+        fw, fh = P.storyboard.fit_canvas(768, 768, cap)
     else:
         dw, dh = P.storyboard.fit_canvas(policy["draft"]["width"], policy["draft"]["height"], cap)
         fw, fh = P.storyboard.fit_canvas(policy["final"]["width"], policy["final"]["height"], cap)
@@ -604,19 +607,21 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
                 },
             }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
             base = ((res.get("enhanced") or "").strip() if isinstance(res, dict) else "") or instruction
+            req_aspect = str(payload.get("aspect") or "9:16").strip()
+            asp_hint = "Vertical 9:16 framing, full uncropped composition" if req_aspect == "9:16" else ("Square 1:1 framing, centered composition" if req_aspect == "1:1" else "Widescreen 16:9 cinematic framing")
             if engine == "h3":
                 out_shots = [
-                    f"Shot 1 (Opening Hook · 0-3s · H3): Medium shot, natural expressive motion and eye contact. {base}",
-                    f"Shot 2 (Product Macro · 3-7s · H3): Tight close-up focusing ONLY on the product in hand — crisp material texture, stitching, and natural light, gentle pan.",
-                    f"Shot 3 (Lifestyle Tracking · 7-12s · H3): Smooth side-tracking shot from a different angle, same person in same outfit walking naturally with the product.",
-                    f"Shot 4 (Hero Reveal · 12-15s · H3): Front-facing close-up, natural facial expression and clear lip-synced delivery while holding the product in foreground. {base}",
+                    f"Shot 1 (Opening Hook · 0-3s · H3): {asp_hint}. Medium shot, natural expressive motion and eye contact. {base}",
+                    f"Shot 2 (Product Macro · 3-7s · H3): {asp_hint}. Tight close-up focusing ONLY on the product in hand — crisp material texture, stitching, and natural light, gentle pan.",
+                    f"Shot 3 (Lifestyle Tracking · 7-12s · H3): {asp_hint}. Smooth side-tracking shot from a different angle, same person in same outfit walking naturally with the product.",
+                    f"Shot 4 (Hero Reveal · 12-15s · H3): {asp_hint}. Front-facing close-up, natural facial expression and clear lip-synced delivery while holding the product in foreground. {base}",
                 ]
             else:
                 out_shots = [
-                    f"Shot 1 (Opening Hook · 0-3s · LTX): Dynamic medium opening shot, deliberate smooth motion, crisp lighting. {base}",
-                    f"Shot 2 (Product Macro · 3-7s · LTX): Tight macro close-up focusing ONLY on the product/handbag in hand — crisp material texture, stitching, and details under warm natural sunlight, shallow depth of field, slow smooth camera pan.",
-                    f"Shot 3 (Lifestyle Tracking · 7-12s · LTX): Smooth side-tracking medium shot from a different angle as the exact same person in the same outfit moves naturally through the same setting while showcasing the product.",
-                    f"Shot 4 (Hero Reveal · 12-15s · LTX): Confident front-facing close-up toward camera, holding the product clearly in foreground with warm rim light to deliver the final line. {base}",
+                    f"Shot 1 (Opening Hook · 0-3s · LTX): {asp_hint}. Dynamic medium opening shot, deliberate smooth motion, crisp lighting. {base}",
+                    f"Shot 2 (Product Macro · 3-7s · LTX): {asp_hint}. Tight macro close-up focusing ONLY on the product/handbag in hand — crisp material texture, stitching, and details under warm natural sunlight, shallow depth of field, slow smooth camera pan.",
+                    f"Shot 3 (Lifestyle Tracking · 7-12s · LTX): {asp_hint}. Smooth side-tracking medium shot from a different angle as the exact same person in the same outfit moves naturally through the same setting while showcasing the product.",
+                    f"Shot 4 (Hero Reveal · 12-15s · LTX): {asp_hint}. Confident front-facing close-up toward camera, holding the product clearly in foreground with warm rim light to deliver the final line. {base}",
                 ]
         else:
             for idx, s in enumerate(shots[:8]):
@@ -730,6 +735,9 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     if aspect == "9:16":
         dw, dh = P.storyboard.fit_canvas(448, 640, cap)
         fw, fh = P.storyboard.fit_canvas(576, 1024, cap)
+    elif aspect == "1:1":
+        dw, dh = P.storyboard.fit_canvas(512, 512, cap)
+        fw, fh = P.storyboard.fit_canvas(768, 768, cap)
     else:
         dw, dh = P.storyboard.fit_canvas(policy["draft"]["width"], policy["draft"]["height"], cap)
         fw, fh = P.storyboard.fit_canvas(policy["final"]["width"], policy["final"]["height"], cap)
