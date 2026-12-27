@@ -85,8 +85,20 @@ function otvPageRender() {
     const shotCount = prompts.length || 4;
     const isOpen = _otvPageOpenPreviews.has(item.id);
     const mediaHtml = meta.video
-      ? `<div class="otv-full-media"><video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" ${meta.poster ? `poster="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}"` : ''} controls muted loop playsinline preload="metadata"></video></div>`
-      : (meta.poster ? `<div class="otv-full-media"><img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${_esc(item.title || item.id)}" loading="lazy"></div>` : '');
+      ? `<div class="otv-full-media" id="otvMedia_${_esc(item.id)}">
+          <div class="otv-media-btns">
+            <button type="button" class="otv-media-btn" onclick="otvOpenMediaModal('${_esc(item.id)}')">تكبير ⛶</button>
+            <button type="button" class="otv-media-btn" onclick="otvToggleFit('${_esc(item.id)}', this)">ملء</button>
+          </div>
+          <video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" ${meta.poster ? `poster="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}"` : ''} controls muted loop playsinline preload="metadata"></video>
+        </div>`
+      : (meta.poster ? `<div class="otv-full-media" id="otvMedia_${_esc(item.id)}">
+          <div class="otv-media-btns">
+            <button type="button" class="otv-media-btn" onclick="otvOpenMediaModal('${_esc(item.id)}')">تكبير ⛶</button>
+            <button type="button" class="otv-media-btn" onclick="otvToggleFit('${_esc(item.id)}', this)">ملء</button>
+          </div>
+          <img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${_esc(item.title || item.id)}" loading="lazy">
+        </div>` : '');
     const previewHtml = isOpen ? `
       <div class="sb-opentv-preview">
         ${prompts.map((p, i) => `<div class="sb-opentv-preview-shot"><b>لقطة ${i + 1}:</b> ${_esc(p)}</div>`).join('')}
@@ -437,8 +449,39 @@ function wfRenderAll() {
   wfRenderCanvas();
 }
 
+function otvToggleFit(id, btn) {
+  const box = document.getElementById('otvMedia_' + id);
+  if (!box) return;
+  const cover = box.classList.toggle('is-cover');
+  if (btn) btn.textContent = cover ? 'كامل' : 'ملء';
+}
+
+function otvOpenMediaModal(id) {
+  const item = _otvItems().find(x => x.id === id);
+  const meta = OTV_META[id] || {};
+  const modal = document.getElementById('otvMediaModal');
+  const title = document.getElementById('otvMediaModalTitle');
+  const body = document.getElementById('otvMediaModalBody');
+  if (!modal || !body) return;
+  if (title) title.textContent = (item && item.title) || id;
+  if (meta.video) {
+    body.innerHTML = `<video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" controls autoplay loop playsinline></video>`;
+  } else if (meta.poster) {
+    body.innerHTML = `<img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${_esc((item && item.title) || id)}">`;
+  }
+  modal.hidden = false;
+}
+
+function otvCloseMediaModal() {
+  const modal = document.getElementById('otvMediaModal');
+  const body = document.getElementById('otvMediaModalBody');
+  if (body) body.innerHTML = '';
+  if (modal) modal.hidden = true;
+}
+
 Object.assign(globalThis, {
   templatesPageEnter, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
+  otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
   workflowsPageEnter, wfNew, wfLoadPreset, wfSelectSaved, wfAddNode, wfUpdateNode,
   wfMoveNode, wfDeleteNode, wfSendNodeToTab, wfSave, wfDeleteSaved, wfRunToStoryboard,
 });

@@ -22541,3 +22541,69 @@ body[data-workflow="workflows"] #workflowsSection:not([hidden]) {
 .wf-node-actions button { padding: 3px 9px; font-size: 11px; }
 .wf-connector { font-size: 16px; opacity: 0.55; line-height: 1.2; padding: 2px 0; }
 .wf-canvas-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.otv-full-media { position: relative; }
+.otv-full-media video, .otv-full-media img { object-fit: contain; background: #07080c; }
+.otv-full-media.is-cover video, .otv-full-media.is-cover img { object-fit: cover; }
+.otv-media-btns {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  gap: 4px;
+  z-index: 2;
+}
+.otv-media-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(10,12,18,0.76);
+  color: #fff;
+  cursor: pointer;
+}
+.otv-media-btn:hover { background: rgba(124,92,255,0.85); }
+.otv-media-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(0,0,0,0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.otv-media-modal[hidden] { display: none !important; }
+.otv-media-modal-box {
+  width: min(92vw, 900px);
+  max-height: 90vh;
+  background: var(--panel, #14161f);
+  border: 1px solid var(--border, rgba(255,255,255,0.16));
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.otv-media-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.otv-media-modal-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-height: 78vh;
+  overflow: hidden;
+}
+.otv-media-modal-body video,
+.otv-media-modal-body img {
+  max-width: 100%;
+  max-height: 76vh;
+  object-fit: contain;
+  border-radius: 8px;
+}

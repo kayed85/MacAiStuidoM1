@@ -444,6 +444,15 @@
       </div>
       <div class="otv-full-grid" id="otvPageGrid"></div>
     </div>
+    <div class="otv-media-modal" id="otvMediaModal" hidden onclick="if(event.target===this)otvCloseMediaModal()">
+      <div class="otv-media-modal-box">
+        <div class="otv-media-modal-head">
+          <span id="otvMediaModalTitle"></span>
+          <button type="button" class="ghost-btn" onclick="otvCloseMediaModal()">تصغير / إغلاق ×</button>
+        </div>
+        <div class="otv-media-modal-body" id="otvMediaModalBody"></div>
+      </div>
+    </div>
   </section>
 
   <!-- ============== NODE WORKFLOWS PAGE ============== -->
