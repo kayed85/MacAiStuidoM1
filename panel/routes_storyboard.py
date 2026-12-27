@@ -340,6 +340,162 @@ def get_storyboard_opentv_media(h, parsed) -> None:
     h.wfile.write(data)
 
 
+# ====== Saved Node Workflows ========================================
+def _wf_path():
+    return P.STATE_DIR / "workflows.json"
+
+
+def _wf_load_all() -> list[dict]:
+    import json
+    p = _wf_path()
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _wf_save_all(items: list[dict]) -> None:
+    import json, os, tempfile
+    P.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    target = _wf_path()
+    fd, tmp = tempfile.mkstemp(dir=str(P.STATE_DIR), prefix=".wf-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(items, fh, indent=2, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+@get("/workflows/list")
+def get_workflows_list(h, parsed) -> None:
+    h._json({"ok": True, "workflows": _wf_load_all()})
+
+
+@post("/workflows/save")
+def post_workflows_save(h, path, qs, ctype) -> None:
+    import json, time, uuid
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    if not payload and form:
+        raw = form.get("workflow", [""])
+        raw = raw[0] if isinstance(raw, list) else raw
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            payload = {}
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        h._json({"ok": False, "error": "اسم الـ Workflow مطلوب"}, 400)
+        return
+    nodes = payload.get("nodes") or []
+    if not isinstance(nodes, list):
+        nodes = []
+    wid = str(payload.get("id") or "").strip() or f"wf_{uuid.uuid4().hex[:8]}"
+    now = int(time.time())
+    entry = {
+        "id": wid,
+        "name": name,
+        "description": str(payload.get("description") or "").strip(),
+        "engine": str(payload.get("engine") or "ltx").strip().lower(),
+        "aspect": str(payload.get("aspect") or "9:16").strip(),
+        "nodes": nodes,
+        "updated_at": now,
+    }
+    items = _wf_load_all()
+    idx = next((i for i, x in enumerate(items) if x.get("id") == wid), None)
+    if idx is not None:
+        entry["created_at"] = items[idx].get("created_at", now)
+        items[idx] = entry
+    else:
+        entry["created_at"] = now
+        items.insert(0, entry)
+    _wf_save_all(items)
+    h._json({"ok": True, "workflow": entry, "workflows": items})
+
+
+@post("/workflows/delete")
+def post_workflows_delete(h, path, qs, ctype) -> None:
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    _body, form = _rb
+    wid = form.get("id", [""])
+    wid = str(wid[0] if isinstance(wid, list) else wid).strip()
+    items = [x for x in _wf_load_all() if x.get("id") != wid]
+    _wf_save_all(items)
+    h._json({"ok": True, "workflows": items})
+
+
+@post("/workflows/to-storyboard")
+def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
+    import json
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    wid = str(payload.get("id") or "").strip()
+    wf = next((x for x in _wf_load_all() if x.get("id") == wid), None) if wid else None
+    if wf is None:
+        wf = payload
+    name = str(wf.get("name") or "Workflow Film").strip()
+    nodes = [n for n in (wf.get("nodes") or []) if isinstance(n, dict) and str(n.get("prompt") or "").strip()]
+    if not nodes:
+        h._json({"ok": False, "error": "أضف عقدة واحدة على الأقل تحتوي على وصف (Prompt)."}, 400)
+        return
+    req_engine = str(wf.get("engine") or "ltx").lower()
+    h3_ok = P._sb_h3_available()
+    engine_mode = "h3" if (req_engine == "h3" and h3_ok) else ("ltx" if req_engine == "ltx" else "auto")
+    shot_engine = "h3" if engine_mode == "h3" else "ltx"
+    aspect = str(wf.get("aspect") or "9:16")
+    cap = P._sb_max_dim()
+    policy = P.storyboard.default_policy()
+    if aspect == "9:16":
+        dw, dh = P.storyboard.fit_canvas(448, 640, cap)
+        fw, fh = P.storyboard.fit_canvas(576, 1024, cap)
+    else:
+        dw, dh = P.storyboard.fit_canvas(policy["draft"]["width"], policy["draft"]["height"], cap)
+        fw, fh = P.storyboard.fit_canvas(policy["final"]["width"], policy["final"]["height"], cap)
+    policy["draft"]["width"], policy["draft"]["height"] = dw, dh
+    policy["final"]["width"], policy["final"]["height"] = fw, fh
+    shots = []
+    for i, n in enumerate(nodes, start=1):
+        shots.append({
+            "uid": P.storyboard.new_shot_uid(),
+            "n": i,
+            "mode": "text",
+            "prompt": str(n.get("prompt") or "").strip(),
+            "duration_s": int(n.get("duration_s") or 5),
+            "engine": shot_engine,
+        })
+    bid = P._sb_new_id(name)
+    board = P.storyboard.new_storyboard(bid, name, shots=shots, policy=policy)
+    board["engine_mode"] = engine_mode
+    board["concept"] = str(wf.get("description") or name)
+    board = P._sb_normalize(board)
+    P.storyboard.save_storyboard(P.STATE_DIR, board)
+    h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})
+
+
 @post("/storyboard/opentv-create")
 def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     _rb = h._read_form_body()

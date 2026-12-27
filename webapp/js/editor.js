@@ -15733,6 +15733,10 @@ function workflowSwitch(name) {
   const characters = document.getElementById('charactersSection');  // dead HTML; hide defensively
   const remoteTab = document.getElementById('remoteSection');
   if (remoteTab) remoteTab.hidden = (name !== 'remote');
+  const tplTab = document.getElementById('templatesSection');
+  if (tplTab) tplTab.hidden = (name !== 'templates');
+  const wfTab = document.getElementById('workflowsSection');
+  if (wfTab) wfTab.hidden = (name !== 'workflows');
   const is2Tab = document.getElementById('imageStudio2');
   if (is2Tab) is2Tab.hidden = (name !== 'studio');
   if (name !== 'studio' && typeof imageStudio2Leave === 'function') { try { imageStudio2Leave(); } catch (e) {} }
@@ -15800,6 +15804,12 @@ function workflowSwitch(name) {
     // Remote Control: a page, not a tool. Its own file (webapp/js/remote.js).
     if (manual) manual.style.display = 'none';
     if (typeof remoteTabEnter === 'function') { try { remoteTabEnter(); } catch (e) { console.warn('remoteTabEnter failed', e); } }
+  } else if (name === 'templates') {
+    if (manual) manual.style.display = 'none';
+    if (typeof templatesPageEnter === 'function') { try { templatesPageEnter(); } catch (e) { console.warn('templatesPageEnter failed', e); } }
+  } else if (name === 'workflows') {
+    if (manual) manual.style.display = 'none';
+    if (typeof workflowsPageEnter === 'function') { try { workflowsPageEnter(); } catch (e) { console.warn('workflowsPageEnter failed', e); } }
   } else if (name === 'oneshot') {
     // One Shot: its own composer and its own API (webapp/js/oneshot.js,
     // POST /oneshot). A shot that never cuts is a different thing to make

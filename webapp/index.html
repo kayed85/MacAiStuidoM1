@@ -373,6 +373,8 @@
            yesterday, plus one calm word. The count span is filled only while
            a storyboard render is actually in flight. -->
       <button data-workflow="storyboard" role="tab" aria-selected="false" data-i18n="workflowTabs.storyboard"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-film-slate"/></svg>Storyboard<span class="new-badge sb-live" id="sbTabCount" hidden></span></button>
+      <button data-workflow="templates" role="tab" aria-selected="false"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-sparkle"/></svg>Templates<span class="new-badge">OpenTV</span></button>
+      <button data-workflow="workflows" role="tab" aria-selected="false"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-git-branch"/></svg>Workflows<span class="new-badge">Nodes</span></button>
       <!-- The Editor is a PLACE, not a room inside the Storyboard. It opens
            with no board, on clips from any engine, and it stays open while
            you go and look at something else. -->
@@ -412,6 +414,81 @@
   </aside>
 
 
+
+  <!-- ============== OPENTV TEMPLATES PAGE ============== -->
+  <section class="remote-page otv-full-page" id="templatesSection" hidden>
+    <div class="otv-page-wrap">
+      <header class="otv-page-head">
+        <div>
+          <h2 class="otv-page-title">OpenTV · القوالب الجاهزة (Featured Templates)</h2>
+          <p class="otv-page-sub">اختر أي قالب لمشاهدة الفيديو أو اللقطات، ثم أنشئه كقصة مصورة أو افتحه كـ Workflow قابل للتعديل على المودل الذي تستخدمه.</p>
+        </div>
+        <div class="otv-engine-bar">
+          <label for="otvPageEngine">المودل:</label>
+          <select id="otvPageEngine" class="sb-input">
+            <option value="ltx">LTX-2.5 (الأسرع + Ingredients)</option>
+            <option value="h3">Hailuo H3 (واقعية + حوار)</option>
+            <option value="auto">Auto</option>
+          </select>
+          <span class="sb-opentv-badge" id="otvPageCount"></span>
+        </div>
+      </header>
+      <div class="sb-opentv-cats" id="otvPageCats">
+        <button type="button" class="pill-btn active" data-otv-cat="all" onclick="otvPageFilter('all')">الكل</button>
+        <button type="button" class="pill-btn" data-otv-cat="short-drama" onclick="otvPageFilter('short-drama')">Short Drama</button>
+        <button type="button" class="pill-btn" data-otv-cat="comic-drama" onclick="otvPageFilter('comic-drama')">Motion Comic</button>
+        <button type="button" class="pill-btn" data-otv-cat="commercial" onclick="otvPageFilter('commercial')">Commercial</button>
+        <button type="button" class="pill-btn" data-otv-cat="game-ad" onclick="otvPageFilter('game-ad')">Game Ad</button>
+        <button type="button" class="pill-btn" data-otv-cat="music-mv" onclick="otvPageFilter('music-mv')">Music MV</button>
+        <button type="button" class="pill-btn" data-otv-cat="workflow" onclick="otvPageFilter('workflow')">Workflow</button>
+      </div>
+      <div class="otv-full-grid" id="otvPageGrid"></div>
+    </div>
+  </section>
+
+  <!-- ============== NODE WORKFLOWS PAGE ============== -->
+  <section class="remote-page wf-full-page" id="workflowsSection" hidden>
+    <div class="wf-page-wrap">
+      <aside class="wf-sidebar">
+        <div class="wf-side-head">
+          <h3>سير العمل (Workflows)</h3>
+          <button type="button" class="primary-btn wf-new-btn" onclick="wfNew()">+ جديد</button>
+        </div>
+        <div class="wf-presets">
+          <div class="wf-side-label">قوالب سريعة:</div>
+          <button type="button" class="ghost-btn" onclick="wfLoadPreset('ad')">إعلان منتج (3 عُقد)</button>
+          <button type="button" class="ghost-btn" onclick="wfLoadPreset('drama')">دراما قصيرة (4 عُقد)</button>
+          <button type="button" class="ghost-btn" onclick="wfLoadPreset('mv')">فيديو كليب (3 عُقد)</button>
+        </div>
+        <div class="wf-side-label" style="margin-top:10px">المحفوظة:</div>
+        <div class="wf-saved-list" id="wfSavedList"></div>
+      </aside>
+      <div class="wf-main">
+        <header class="wf-toolbar">
+          <input type="text" id="wfName" class="sb-input wf-name-input" placeholder="اسم الـ Workflow (مثلاً: إعلان حقيبة كرسمس)">
+          <select id="wfEngine" class="sb-input">
+            <option value="ltx">LTX-2.5</option>
+            <option value="h3">Hailuo H3</option>
+            <option value="auto">Auto</option>
+          </select>
+          <select id="wfAspect" class="sb-input">
+            <option value="9:16">9:16 عمودي</option>
+            <option value="16:9">16:9 أفقي</option>
+          </select>
+          <button type="button" class="ghost-btn" onclick="wfSave()">حفظ Workflow</button>
+          <button type="button" class="primary-btn" onclick="wfRunToStoryboard()">تشغيل كقصة مصورة ▶</button>
+        </header>
+        <input type="text" id="wfDesc" class="sb-input wf-desc-input" placeholder="وصف مختصر للفكرة العامة لهذا الـ Workflow...">
+        <div class="wf-canvas" id="wfCanvas"></div>
+        <div class="wf-canvas-foot">
+          <button type="button" class="ghost-btn" onclick="wfAddNode('prompt')">+ عقدة فكرة (Prompt)</button>
+          <button type="button" class="ghost-btn" onclick="wfAddNode('image')">+ عقدة صورة (FLUX 3 Q4)</button>
+          <button type="button" class="ghost-btn" onclick="wfAddNode('video')">+ عقدة فيديو (LTX-2.5 / H3)</button>
+          <button type="button" class="ghost-btn" onclick="wfAddNode('audio')">+ عقدة صوت (YuE2)</button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- ============== REMOTE CONTROL PAGE ============== -->
   <section class="remote-page" id="remoteSection" aria-labelledby="rmTitle" hidden>
@@ -5052,25 +5129,12 @@ The same wizard walks out of frame. Audio: footsteps on leaves." data-i18n-place
         <ul class="row-list sb-boardlist" id="sbBoardListMini"></ul>
       </div>
 
-      <div class="sb-opentv-box" id="sbOpenTvBox">
-        <div class="sb-opentv-head">
-          <div class="sb-opentv-title">
-            <span>OpenTV · Featured Templates</span>
-            <span class="sb-opentv-badge" id="sbOpenTvCount"></span>
-          </div>
-          <button type="button" class="ghost-btn sb-opentv-toggle" id="sbOpenTvToggle" onclick="sbToggleOpenTvBox()">إخفاء</button>
-        </div>
-        <div class="sb-opentv-body" id="sbOpenTvBody">
-          <div class="sb-opentv-guide">اختر قالباً جاهزاً: اضغط <b>معاينة</b> لرؤية تسلسل اللقطات، <b>تعبئة</b> لتعديل الفكرة قبل التخطيط، أو <b>إنشاء للمودل</b> لتجهيز المشاهد فوراً على المحرك المختار.</div>
-          <div class="sb-opentv-cats" id="sbOpenTvCats">
-            <button type="button" class="pill-btn active" data-otv-cat="all" onclick="sbFilterOpenTv('all')">الكل</button>
-            <button type="button" class="pill-btn" data-otv-cat="short-drama" onclick="sbFilterOpenTv('short-drama')">Short Drama</button>
-            <button type="button" class="pill-btn" data-otv-cat="comic-drama" onclick="sbFilterOpenTv('comic-drama')">Motion Comic</button>
-            <button type="button" class="pill-btn" data-otv-cat="commercial" onclick="sbFilterOpenTv('commercial')">Commercial</button>
-            <button type="button" class="pill-btn" data-otv-cat="workflow" onclick="sbFilterOpenTv('workflow')">Workflow</button>
-          </div>
-          <div class="sb-opentv-grid" id="sbOpenTvList"></div>
-        </div>
+      <div class="sb-opentv-box" id="sbOpenTvBox" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span style="font-size:12px;opacity:.85">تصفح القوالب الجاهزة بالفيديو أو صمّم Workflow من العُقد:</span>
+        <span style="display:flex;gap:6px">
+          <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:11px" onclick="workflowSwitch('templates')">صفحة القوالب</button>
+          <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:11px" onclick="workflowSwitch('workflows')">صفحة Workflows</button>
+        </span>
       </div>
 
       <div class="composer-card sb-brief" id="sbBrief">
@@ -9660,6 +9724,7 @@ const BOOT = __BOOTSTRAP__;</script>
 <script type="module" src="/webapp/js/health.js"></script>
 <script type="module" src="/webapp/js/whats_new.js"></script>
 <script type="module" src="/webapp/js/storyboard.js"></script>
+<script type="module" src="/webapp/js/opentv_pages.js"></script>
 <script type="module" src="/webapp/js/image_studio.js"></script>
 <script type="module" src="/webapp/js/editor.js"></script>
 <script type="module" src="/webapp/js/remote.js"></script>

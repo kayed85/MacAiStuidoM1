@@ -1,0 +1,444 @@
+// webapp/js/opentv_pages.js — Full-screen Templates & Node Workflows pages.
+
+const OTV_META = {
+  'case-neon-rain': { ar: 'دراما غموض في ليلة ممطرة: مقاتل/بطل يواجه عاصفة وبرق أحمر على حافة جبل مع إضاءة نيون وسيف مضيء.', aspect: '9:16 عمودي', video: 'examples/short-drama-neon-rain/final.mp4', poster: 'examples/short-drama-neon-rain/thumb-1.webp' },
+  'case-cyber-changan': { ar: 'أنمي/كوميك متحرك: مبارز برداء أبيض وسط الضباب والبرق يطلق مئات السيوف المضيئة فوق معبد قديم.', aspect: '9:16 عمودي', video: 'examples/comic-drama-cyber-changan/final.mp4', poster: 'examples/comic-drama-cyber-changan/thumb-1.webp' },
+  'case-xianxia-sword': { ar: 'مقطع كوميك خيالي ملحمي: محارب يصد عاصفة رعدية بمصفوفة سيوف طائرة مع لقطة كاميرا صاعدة.', aspect: '9:16 عمودي', video: 'examples/comic-drama-cyber-changan/final.mp4', poster: 'skills/opentv-comic-drama/assets/cover.webp' },
+  'case-twist-revenge': { ar: 'دراما قصيرة (تويست): في قاعة فخمة الجميع يسخر من البطلة، ثم ترفع بطاقة VIP سوداء وسط دهشة الحضور.', aspect: '9:16 عمودي', poster: 'skills/short-drama-hook-rewriter/assets/cover.webp' },
+  'case-digital-lipsync': { ar: 'مشهد خيال علمي: آلي ثقيل (Mecha) يسير وسط عاصفة رملية حمراء باتجاه برج ضخم مدمر.', aspect: '16:9 أفقي', poster: 'skills/character-casting-turnaround/assets/cover.webp' },
+  'case-ab-compare': { ar: 'إعلان/أكشن خيال علمي: آلي مدرع يشتعل مفاعله الأزرق ويتقدم وسط الغبار مع تتبع كاميرا منخفض.', aspect: '16:9 أفقي', poster: 'skills/prompt-diagnose-aspect-reframe/assets/cover.webp' },
+  'case-mecha-wasteland': { ar: 'كوميك خيال علمي عريض: آلي حربي في صحراء عاصفة يشغل محركاته نحو برج عملاق.', aspect: '16:9 أفقي', poster: 'skills/anime-keyframe-motion-director/assets/cover.webp' },
+  'case-midnight-call': { ar: 'تشويق نفسي (3 فجراً): فتاة وحيدة في مترو فارغ ومضاء بإضاءة متقطعة تحدق في رسالة غامضة على هاتفها.', aspect: '9:16 عمودي', poster: 'skills/cinematic-shot-designer/assets/cover.webp' },
+  'tpl-neon-rain': { ar: 'دراما قصيرة 3 لقطات: محقق في شارع نيون ممطر يتلقى شريحة مشفرة مع تقريب بطيء للعينين وانعكاس المطر.', aspect: '9:16 عمودي', video: 'examples/short-drama-neon-rain/final.mp4', poster: 'examples/short-drama-neon-rain/thumb-1.webp' },
+  'tpl-cyber-changan': { ar: 'كوميك سايبربانك شرقي: مقاتل بذراع ميكانيكية مضيئة فوق أسطح مدينة مضاءة بالفوانيس الهولوغرامية.', aspect: '9:16 عمودي', video: 'examples/comic-drama-cyber-changan/final.mp4', poster: 'examples/comic-drama-cyber-changan/thumb-1.webp' },
+  'short-drama': { ar: 'قالب دراما قصيرة (4 مراحل): خطاف أول 3 ثوانٍ ← صراع ← مفاجأة ← نهاية مشوقة.', aspect: '9:16 عمودي', video: 'examples/short-drama-neon-rain/final.mp4', poster: 'examples/short-drama-neon-rain/thumb-1.webp' },
+  'comic-drama': { ar: 'قالب كوميك متحرك (4 مراحل): لوحة افتتاحية قوية ← ظهور الشخصية ← ذروة الحركة ← تشويق.', aspect: '9:16 عمودي', video: 'examples/comic-drama-cyber-changan/final.mp4', poster: 'examples/comic-drama-cyber-changan/thumb-1.webp' },
+  'commercial': { ar: 'قالب إعلان منتج 15 ثانية: جذب الانتباه ← لقطة ماكرو للمنتج ← إثبات/مقارنة ← دعوة للشراء.', aspect: '9:16 عمودي', poster: 'skills/commerce-ugc-15s-ad/assets/cover.webp' },
+  'game-ad': { ar: 'قالب إعلان لعبة: بداية تحدي ← استعراض القوة ← مواجهة الزعيم ← نهاية قوية.', aspect: '16:9 أفقي', poster: 'skills/game-pv-trailer-builder/assets/cover.webp' },
+  'pet-ip': { ar: 'قالب فيديو حيوانات أليفة: لقطة لطيفة ← موقف طريف ← تحول دافئ ← خاتمة مميزة.', aspect: '9:16 عمودي', poster: 'skills/opentv-short-drama/assets/cover.webp' },
+  'music-mv': { ar: 'قالب فيديو كليب: مقدمة جوية ← دخول على الإيقاع ← مونتاج الكورس ← ختام.', aspect: '16:9 أفقي', poster: 'skills/music-mv-beat-storyboard/assets/cover.webp' },
+  'workflow': { ar: 'سير عمل متعدد المسارات: إدخال الفكرة/الصور ← توليد متوازٍ ← مزامنة صوت وشفاه ← دمج نهائي.', aspect: '16:9 أفقي', poster: 'skills/opentv-director/assets/cover.webp' },
+};
+
+let _otvPageData = null;
+let _otvPageCat = 'all';
+const _otvPageOpenPreviews = new Set();
+
+function _esc(s) {
+  return typeof escapeHtml === 'function' ? escapeHtml(s) : String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function _otvItems() {
+  if (!_otvPageData) return [];
+  const cases = (_otvPageData.featured_cases || []).map(x => ({ ...x, _cat: x.category || 'workflow' }));
+  const comm = (_otvPageData.community_templates || []).map(x => ({ ...x, _cat: x.kind || 'workflow' }));
+  const cats = (_otvPageData.categories || []).map(c => ({
+    id: c.id,
+    _cat: c.id,
+    title: c.name,
+    subtitle: (c.structure || []).join(' → '),
+    prompts: (c.structure || []).map(s => `${c.name}: ${s}`),
+  }));
+  return [...cases, ...comm, ...cats];
+}
+
+async function templatesPageEnter() {
+  if (!_otvPageData) {
+    try {
+      const r = await (await fetch('/storyboard/opentv-templates')).json();
+      if (r && r.ok) _otvPageData = r;
+    } catch (e) {}
+  }
+  otvPageRender();
+}
+
+function otvPageFilter(cat) {
+  _otvPageCat = cat || 'all';
+  document.querySelectorAll('#otvPageCats .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.otvCat === _otvPageCat);
+  });
+  otvPageRender();
+}
+
+function otvPageTogglePreview(id) {
+  if (_otvPageOpenPreviews.has(id)) _otvPageOpenPreviews.delete(id);
+  else _otvPageOpenPreviews.add(id);
+  otvPageRender();
+}
+
+function otvPageRender() {
+  const grid = document.getElementById('otvPageGrid');
+  const count = document.getElementById('otvPageCount');
+  if (!grid) return;
+  const all = _otvItems();
+  const filtered = _otvPageCat === 'all' ? all : all.filter(x => x._cat === _otvPageCat);
+  if (count) count.textContent = all.length ? `${filtered.length} قالب` : '';
+  if (!filtered.length) {
+    grid.innerHTML = '<div style="opacity:.7;padding:20px">لا توجد قوالب مطابقة.</div>';
+    return;
+  }
+  grid.innerHTML = filtered.map(item => {
+    const meta = OTV_META[item.id] || {};
+    const desc = meta.ar || item.subtitle || '';
+    const aspect = meta.aspect || (item.aspect_ratio === '9:16' ? '9:16 عمودي' : '16:9 أفقي');
+    const prompts = (item.prompts || []).filter(p => String(p).trim());
+    const shotCount = prompts.length || 4;
+    const isOpen = _otvPageOpenPreviews.has(item.id);
+    const mediaHtml = meta.video
+      ? `<div class="otv-full-media"><video src="/storyboard/opentv-media?file=${encodeURIComponent(meta.video)}" ${meta.poster ? `poster="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}"` : ''} controls muted loop playsinline preload="metadata"></video></div>`
+      : (meta.poster ? `<div class="otv-full-media"><img src="/storyboard/opentv-media?file=${encodeURIComponent(meta.poster)}" alt="${_esc(item.title || item.id)}" loading="lazy"></div>` : '');
+    const previewHtml = isOpen ? `
+      <div class="sb-opentv-preview">
+        ${prompts.map((p, i) => `<div class="sb-opentv-preview-shot"><b>لقطة ${i + 1}:</b> ${_esc(p)}</div>`).join('')}
+      </div>` : '';
+    return `
+      <div class="otv-full-card">
+        <div>
+          ${mediaHtml}
+          <div class="otv-full-card-title">${_esc(item.title || item.id)}</div>
+          <div class="sb-opentv-meta">
+            <span class="sb-opentv-pill">${_esc(aspect)}</span>
+            <span class="sb-opentv-pill">${shotCount} لقطات</span>
+          </div>
+          <p class="otv-full-card-desc">${_esc(desc)}</p>
+          ${previewHtml}
+        </div>
+        <div class="sb-opentv-card-actions">
+          <button type="button" class="ghost-btn" onclick="otvPageTogglePreview('${_esc(item.id)}')">${isOpen ? 'إخفاء اللقطات' : 'معاينة اللقطات'}</button>
+          <button type="button" class="ghost-btn" onclick="otvPageToWorkflow('${_esc(item.id)}')">فتح كـ Workflow</button>
+          <button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء للمودل</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function otvPageCreate(id) {
+  const engEl = document.getElementById('otvPageEngine');
+  const eng = (engEl && engEl.value) || 'ltx';
+  const fd = new URLSearchParams();
+  fd.set('template_id', id);
+  fd.set('engine', eng);
+  let r;
+  try {
+    r = await (await fetch('/storyboard/opentv-create', { method: 'POST', body: fd })).json();
+  } catch (e) { r = { ok: false, error: String(e) }; }
+  if (!r || !r.ok) {
+    if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر إنشاء القصة المصورة.', { kind: 'danger' });
+    return;
+  }
+  if (globalThis.SB) globalThis.SB.id = r.id;
+  try { localStorage.setItem('phos_sb_open', r.id); } catch (e) {}
+  if (typeof workflowSwitch === 'function') workflowSwitch('storyboard');
+  if (typeof sbShow === 'function') sbShow('plan');
+  if (typeof sbRenderPlan === 'function') sbRenderPlan(r.payload);
+  if (typeof phosToast === 'function') phosToast('تم إنشاء القصة المصورة جاهزة للتشغيل.');
+}
+
+function otvPageToWorkflow(id) {
+  const item = _otvItems().find(x => x.id === id);
+  if (!item) return;
+  const engEl = document.getElementById('otvPageEngine');
+  const eng = (engEl && engEl.value) || 'ltx';
+  const meta = OTV_META[item.id] || {};
+  const prompts = (item.prompts || []).filter(p => String(p).trim());
+  _wfCurrent = {
+    id: '',
+    name: item.title || item.id,
+    description: meta.ar || item.subtitle || '',
+    engine: eng,
+    aspect: (meta.aspect || '').includes('16:9') ? '16:9' : '9:16',
+    nodes: prompts.map((p, idx) => ({
+      id: 'n_' + (idx + 1) + '_' + Date.now(),
+      type: 'video',
+      title: `لقطة ${idx + 1}`,
+      prompt: p,
+      duration_s: 5,
+    })),
+  };
+  if (typeof workflowSwitch === 'function') workflowSwitch('workflows');
+  if (typeof phosToast === 'function') phosToast('تم فتح القالب داخل صفحة Workflows للتعديل والحفظ.');
+}
+
+// ==================== NODE WORKFLOWS PAGE ====================
+let _wfList = [];
+let _wfCurrent = {
+  id: '',
+  name: 'Workflow جديد',
+  description: '',
+  engine: 'ltx',
+  aspect: '9:16',
+  nodes: [
+    { id: 'n1', type: 'image', title: 'مشهد البداية (صورة)', prompt: 'Luxury product studio key visual, dramatic rim light, ultra crisp', duration_s: 5 },
+    { id: 'n2', type: 'video', title: 'حركة اللقطة (فيديو)', prompt: 'Smooth cinematic push-in with subtle light shimmer and shallow depth of field', duration_s: 5 },
+  ],
+};
+
+const WF_PRESETS = {
+  ad: {
+    name: 'إعلان منتج (3 عُقد)',
+    description: 'خطاف 3 ثوانٍ ← استعراض المنتج ← لقطة ختامية',
+    engine: 'ltx',
+    aspect: '9:16',
+    nodes: [
+      { id: 'p1', type: 'image', title: 'صورة المنتج الرئيسية', prompt: 'Hero product on minimalist stone pedestal, soft golden studio rim light, 9:16 commercial photography', duration_s: 5 },
+      { id: 'p2', type: 'video', title: 'لقطة ماكرو متحركة', prompt: 'Slow macro orbit around the product highlighting rich textures and glossy reflections', duration_s: 5 },
+      { id: 'p3', type: 'video', title: 'لقطة الختام (CTA)', prompt: 'Clean wide studio shot with warm bokeh background and calm luxury finish', duration_s: 5 },
+    ],
+  },
+  drama: {
+    name: 'دراما قصيرة (4 عُقد)',
+    description: 'خطاف بصري ← تصعيد ← مفاجأة ← قفلة مشوقة',
+    engine: 'ltx',
+    aspect: '9:16',
+    nodes: [
+      { id: 'd1', type: 'video', title: 'الخطاف (0-3 ثوانٍ)', prompt: 'Dramatic close-up in moody neon rain, startled eyes looking toward off-camera footsteps', duration_s: 5 },
+      { id: 'd2', type: 'video', title: 'تصعيد المواجهة', prompt: 'Medium tracking shot as the protagonist steps into the spotlight, tense atmosphere', duration_s: 5 },
+      { id: 'd3', type: 'video', title: 'لحظة الكشف', prompt: 'Sharp push-in reveal showing a mysterious object in hand, dramatic lighting shift', duration_s: 5 },
+      { id: 'd4', type: 'video', title: 'نهاية مشوقة', prompt: 'Slow pull-back silhouette at the doorway as rain pours outside', duration_s: 5 },
+    ],
+  },
+  mv: {
+    name: 'فيديو كليب (3 عُقد)',
+    description: 'افتتاحية ← لقطة إيقاعية ← ختام موسيقي',
+    engine: 'ltx',
+    aspect: '16:9',
+    nodes: [
+      { id: 'm1', type: 'audio', title: 'المسار الصوتي / الأغنية', prompt: 'arabmaqamrock, modern Arabic fusion, studio quality, expressive vocals', duration_s: 5 },
+      { id: 'm2', type: 'video', title: 'افتتاحية بصرية', prompt: 'Atmospheric wide shot at dusk with warm amber stage lights and drifting haze', duration_s: 5 },
+      { id: 'm3', type: 'video', title: 'ذروة الكورس', prompt: 'Dynamic handheld camera circling the performer under dramatic backlighting', duration_s: 5 },
+    ],
+  },
+};
+
+async function workflowsPageEnter() {
+  try {
+    const r = await (await fetch('/workflows/list')).json();
+    if (r && r.ok) _wfList = r.workflows || [];
+  } catch (e) {}
+  wfRenderAll();
+}
+
+function wfNew() {
+  _wfCurrent = {
+    id: '',
+    name: 'Workflow جديد',
+    description: '',
+    engine: 'ltx',
+    aspect: '9:16',
+    nodes: [{ id: 'n_' + Date.now(), type: 'video', title: 'فكرة / لقطة 1', prompt: '', duration_s: 5 }],
+  };
+  wfRenderAll();
+}
+
+function wfLoadPreset(key) {
+  const p = WF_PRESETS[key];
+  if (!p) return;
+  _wfCurrent = JSON.parse(JSON.stringify(p));
+  _wfCurrent.id = '';
+  wfRenderAll();
+}
+
+function wfSelectSaved(id) {
+  const found = _wfList.find(x => x.id === id);
+  if (!found) return;
+  _wfCurrent = JSON.parse(JSON.stringify(found));
+  wfRenderAll();
+}
+
+function wfAddNode(type) {
+  const labels = { prompt: 'عقدة فكرة', image: 'عقدة صورة (FLUX 3 Q4)', video: 'عقدة فيديو', audio: 'عقدة صوت (YuE2)' };
+  _wfCurrent.nodes.push({
+    id: 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+    type: type || 'video',
+    title: `${labels[type] || 'عقدة'} ${_wfCurrent.nodes.length + 1}`,
+    prompt: '',
+    duration_s: 5,
+  });
+  wfRenderCanvas();
+}
+
+function wfUpdateNode(idx, field, val) {
+  if (!_wfCurrent.nodes[idx]) return;
+  _wfCurrent.nodes[idx][field] = field === 'duration_s' ? Number(val) || 5 : val;
+}
+
+function wfMoveNode(idx, dir) {
+  const to = idx + dir;
+  if (to < 0 || to >= _wfCurrent.nodes.length) return;
+  const [item] = _wfCurrent.nodes.splice(idx, 1);
+  _wfCurrent.nodes.splice(to, 0, item);
+  wfRenderCanvas();
+}
+
+function wfDeleteNode(idx) {
+  _wfCurrent.nodes.splice(idx, 1);
+  wfRenderCanvas();
+}
+
+function wfSendNodeToTab(idx) {
+  const n = _wfCurrent.nodes[idx];
+  if (!n) return;
+  const prompt = (n.prompt || '').trim();
+  if (n.type === 'image') {
+    if (typeof workflowSwitch === 'function') workflowSwitch('studio');
+    const el = document.getElementById('is2Prompt') || document.getElementById('studioPrompt');
+    if (el && prompt) el.value = prompt;
+  } else if (n.type === 'audio') {
+    if (typeof workflowSwitch === 'function') workflowSwitch('audio');
+    const el = document.getElementById('musicLyrics') || document.getElementById('audioPrompt');
+    if (el && prompt) el.value = prompt;
+  } else {
+    if (typeof workflowSwitch === 'function') workflowSwitch('manual');
+    const el = document.getElementById('promptInput') || document.querySelector('#genForm textarea');
+    if (el && prompt) el.value = prompt;
+  }
+  if (typeof phosToast === 'function') phosToast('تم إرسال وصف العقدة إلى التبويب المناسب.');
+}
+
+function _wfSyncHeaderFields() {
+  const nameEl = document.getElementById('wfName');
+  const descEl = document.getElementById('wfDesc');
+  const engEl = document.getElementById('wfEngine');
+  const aspEl = document.getElementById('wfAspect');
+  if (nameEl) _wfCurrent.name = nameEl.value;
+  if (descEl) _wfCurrent.description = descEl.value;
+  if (engEl) _wfCurrent.engine = engEl.value;
+  if (aspEl) _wfCurrent.aspect = aspEl.value;
+}
+
+async function wfSave() {
+  _wfSyncHeaderFields();
+  if (!(_wfCurrent.name || '').trim()) {
+    if (typeof phosToast === 'function') phosToast('اكتب اسماً للـ Workflow أولاً.', { kind: 'danger' });
+    return;
+  }
+  try {
+    const r = await (await fetch('/workflows/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(_wfCurrent),
+    })).json();
+    if (r && r.ok) {
+      _wfCurrent = r.workflow;
+      _wfList = r.workflows || _wfList;
+      wfRenderSidebar();
+      if (typeof phosToast === 'function') phosToast(`تم حفظ Workflow: ${_wfCurrent.name}`);
+    } else if (typeof phosToast === 'function') {
+      phosToast((r && r.error) || 'فشل الحفظ.', { kind: 'danger' });
+    }
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  }
+}
+
+async function wfDeleteSaved(id, ev) {
+  if (ev) ev.stopPropagation();
+  const fd = new URLSearchParams();
+  fd.set('id', id);
+  try {
+    const r = await (await fetch('/workflows/delete', { method: 'POST', body: fd })).json();
+    if (r && r.ok) {
+      _wfList = r.workflows || [];
+      if (_wfCurrent.id === id) _wfCurrent.id = '';
+      wfRenderSidebar();
+    }
+  } catch (e) {}
+}
+
+async function wfRunToStoryboard() {
+  _wfSyncHeaderFields();
+  try {
+    const r = await (await fetch('/workflows/to-storyboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(_wfCurrent),
+    })).json();
+    if (!r || !r.ok) {
+      if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر تشغيل الـ Workflow.', { kind: 'danger' });
+      return;
+    }
+    if (globalThis.SB) globalThis.SB.id = r.id;
+    try { localStorage.setItem('phos_sb_open', r.id); } catch (e) {}
+    if (typeof workflowSwitch === 'function') workflowSwitch('storyboard');
+    if (typeof sbShow === 'function') sbShow('plan');
+    if (typeof sbRenderPlan === 'function') sbRenderPlan(r.payload);
+    if (typeof phosToast === 'function') phosToast('تم تحويل الـ Workflow إلى قصة مصورة جاهزة للتشغيل.');
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  }
+}
+
+function wfRenderSidebar() {
+  const box = document.getElementById('wfSavedList');
+  if (!box) return;
+  if (!_wfList.length) {
+    box.innerHTML = '<div style="font-size:12px;opacity:.6;padding:6px 0">لا توجد Workflows محفوظة بعد.</div>';
+    return;
+  }
+  box.innerHTML = _wfList.map(w => `
+    <div class="wf-saved-item ${w.id === _wfCurrent.id ? 'active' : ''}" onclick="wfSelectSaved('${_esc(w.id)}')">
+      <div>
+        <div class="wf-saved-name">${_esc(w.name)}</div>
+        <div class="wf-saved-meta">${(w.nodes || []).length} عُقد · ${_esc((w.engine || 'ltx').toUpperCase())}</div>
+      </div>
+      <button type="button" class="ghost-btn wf-del-btn" title="حذف" onclick="wfDeleteSaved('${_esc(w.id)}', event)">×</button>
+    </div>
+  `).join('');
+}
+
+function wfRenderCanvas() {
+  const canvas = document.getElementById('wfCanvas');
+  if (!canvas) return;
+  if (!_wfCurrent.nodes.length) {
+    canvas.innerHTML = '<div style="opacity:.65;padding:30px;text-align:center">لا توجد عُقد. أضف عقدة من الأسفل للبدء.</div>';
+    return;
+  }
+  canvas.innerHTML = _wfCurrent.nodes.map((n, i) => `
+    <div class="wf-node-wrap">
+      <div class="wf-node wf-node-${_esc(n.type || 'video')}">
+        <div class="wf-node-head">
+          <span class="wf-node-index">#${i + 1}</span>
+          <select class="sb-input wf-node-type" onchange="wfUpdateNode(${i}, 'type', this.value); wfRenderCanvas()">
+            <option value="prompt" ${n.type === 'prompt' ? 'selected' : ''}>فكرة / نص (Prompt)</option>
+            <option value="image" ${n.type === 'image' ? 'selected' : ''}>صورة (FLUX 3 Q4)</option>
+            <option value="video" ${n.type === 'video' ? 'selected' : ''}>فيديو (LTX-2.5 / H3)</option>
+            <option value="audio" ${n.type === 'audio' ? 'selected' : ''}>صوت / موسيقى (YuE2)</option>
+          </select>
+          <input type="text" class="sb-input wf-node-title" value="${_esc(n.title || '')}" placeholder="عنوان العقدة" oninput="wfUpdateNode(${i}, 'title', this.value)">
+          <select class="sb-input wf-node-dur" onchange="wfUpdateNode(${i}, 'duration_s', this.value)">
+            <option value="5" ${Number(n.duration_s || 5) === 5 ? 'selected' : ''}>5s</option>
+            <option value="10" ${Number(n.duration_s) === 10 ? 'selected' : ''}>10s</option>
+          </select>
+        </div>
+        <textarea class="composer-prompt wf-node-prompt" rows="3" placeholder="اكتب وصف هذه العقدة (Prompt)..." oninput="wfUpdateNode(${i}, 'prompt', this.value)">${_esc(n.prompt || '')}</textarea>
+        <div class="wf-node-actions">
+          <button type="button" class="ghost-btn" onclick="wfMoveNode(${i}, -1)" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="ghost-btn" onclick="wfMoveNode(${i}, 1)" ${i === _wfCurrent.nodes.length - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="ghost-btn" onclick="wfSendNodeToTab(${i})">إرسال للتبويب</button>
+          <button type="button" class="ghost-btn" onclick="wfDeleteNode(${i})">حذف</button>
+        </div>
+      </div>
+      ${i < _wfCurrent.nodes.length - 1 ? '<div class="wf-connector">↓</div>' : ''}
+    </div>
+  `).join('');
+}
+
+function wfRenderAll() {
+  const nameEl = document.getElementById('wfName');
+  const descEl = document.getElementById('wfDesc');
+  const engEl = document.getElementById('wfEngine');
+  const aspEl = document.getElementById('wfAspect');
+  if (nameEl) nameEl.value = _wfCurrent.name || '';
+  if (descEl) descEl.value = _wfCurrent.description || '';
+  if (engEl) engEl.value = _wfCurrent.engine || 'ltx';
+  if (aspEl) aspEl.value = _wfCurrent.aspect || '9:16';
+  wfRenderSidebar();
+  wfRenderCanvas();
+}
+
+Object.assign(globalThis, {
+  templatesPageEnter, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageToWorkflow,
+  workflowsPageEnter, wfNew, wfLoadPreset, wfSelectSaved, wfAddNode, wfUpdateNode,
+  wfMoveNode, wfDeleteNode, wfSendNodeToTab, wfSave, wfDeleteSaved, wfRunToStoryboard,
+});
