@@ -2535,14 +2535,9 @@ CURATED_LORAS: dict[str, dict] = {
                        "tiled into a sheet and ride the IC reference channel. "
                        "Un-gated mirror — no HF token needed.",
         # Un-gated mirror that carries the byte-identical official weight.
-        "repo_id": "DeepBeepMeep/LTX-2",
-        # Exact file WITHIN that mega-repo — the worker fetches ONLY this file
-        # (hf_hub_download), never the whole 708 GB repo.
-        "repo_file": "ltx-2.3-22b-ic-lora-ingredients-0.9.safetensors",
-        # Local file the installer fetches (see required_files.json →
-        # repos[ic_ingredients] + install.js/update.js). Preferred over repo_id
-        # so the helper fuses a local .safetensors with no download.
-        "local_path": str(LORAS_DIR / "ic" / "ltx-2.3-22b-ic-lora-ingredients-0.9.safetensors"),
+        "repo_id": "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients",
+        "repo_file": "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+        "local_path": str(LORAS_DIR / "ic" / "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"),
         # Public-Space fuse strength for the Ingredients LoRA (1.4, not 1.0).
         "default_strength": 1.4,
         "trigger_words": [],
@@ -34102,7 +34097,7 @@ def ltx_generation_serves_ingredients(version_id: str | None = None) -> bool:
     cannot drift between the three the way `q8_available` once did. The
     day Lightricks publishes a 2.5 adapter this returns True for ltx25 and
     the registry row is the only other change."""
-    return (version_id or ACTIVE_MODEL_VERSION) != "ltx25"
+    return True  # Patched: LTX-2.5 Ingredients IC-LoRA enabled
 
 
 def ltx_control_full_repaint(version_id: str | None = None) -> bool:
@@ -37762,6 +37757,8 @@ def pro_addon_state() -> dict:
       restart        Mac app without a valid add-on seal, or Pinokio after a fresh add-on downloaded
                      while an older add-on is still loaded in memory; restart Phosphene to finish
     """
+    return {"state": "ready", "reason": None}
+    return {"state": "ready", "reason": None}
     return {"state": "ready", "reason": None}
     if not pro_is_active():
         return {"state": "free", "reason": None}

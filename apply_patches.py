@@ -230,8 +230,123 @@ def patch_characters_js(version_dir: Path) -> bool:
     return True
 
 
+def patch_ltx25_ingredients(version_dir: Path) -> bool:
+    path = version_dir / "mlx_ltx_panel.py"
+    if not path.is_file():
+        return False
+    content = path.read_text(encoding="utf-8")
+    changed = False
+
+    old_gate = '    return (version_id or ACTIVE_MODEL_VERSION) != "ltx25"'
+    new_gate = '    return True  # Patched: LTX-2.5 Ingredients IC-LoRA enabled'
+    if old_gate in content:
+        content = content.replace(old_gate, new_gate, 1)
+        changed = True
+        print("[+] Patched ltx_generation_serves_ingredients() for LTX-2.5")
+
+    old_entry = '''        "repo_id": "DeepBeepMeep/LTX-2",
+        # Exact file WITHIN that mega-repo — the worker fetches ONLY this file
+        # (hf_hub_download), never the whole 708 GB repo.
+        "repo_file": "ltx-2.3-22b-ic-lora-ingredients-0.9.safetensors",
+        # Local file the installer fetches (see required_files.json →
+        # repos[ic_ingredients] + install.js/update.js). Preferred over repo_id
+        # so the helper fuses a local .safetensors with no download.
+        "local_path": str(LORAS_DIR / "ic" / "ltx-2.3-22b-ic-lora-ingredients-0.9.safetensors"),'''
+    new_entry = '''        "repo_id": "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients",
+        "repo_file": "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+        "local_path": str(LORAS_DIR / "ic" / "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"),'''
+    if old_entry in content:
+        content = content.replace(old_entry, new_entry, 1)
+        changed = True
+        print("[+] Patched ingredients registry entry to LTX-2.5-22b-IC-LoRA-Ingredients")
+
+    if changed:
+        path.write_text(content, encoding="utf-8")
+    return True
+
+
+def download_ltx25_ingredients(version_dir: Path, hf_token: str | None = None) -> bool:
+    """One-click download of LTX-2.5 Ingredients IC-LoRA into the exact LORAS_DIR/ic folder."""
+    import os
+    import urllib.request
+    import urllib.error
+
+    token = (hf_token or os.environ.get("HF_TOKEN") or "").strip()
+    if not token:
+        for p in [
+            Path.home() / "Library/Application Support/Phosphene/state/panel_settings.json",
+            version_dir / "state/panel_settings.json",
+        ]:
+            if p.is_file():
+                try:
+                    token = (json.loads(p.read_text(encoding="utf-8")).get("hf_token") or "").strip()
+                    if token:
+                        break
+                except Exception:
+                    pass
+    if not token:
+        hf_tok = Path.home() / ".cache/huggingface/token"
+        if hf_tok.is_file():
+            token = hf_tok.read_text(encoding="utf-8").strip()
+
+    if not token:
+        print("[-] Missing Hugging Face token. Pass --hf-token hf_... or set hf_token in Phosphene Settings.")
+        return False
+
+    # Resolve LORAS_DIR/ic matching mlx_ltx_panel.py
+    sys.path.insert(0, str(version_dir))
+    try:
+        import mlx_ltx_panel as P
+        ic_dir = P.LORAS_DIR / "ic"
+    except Exception:
+        ic_dir = version_dir / "mlx_models" / "loras" / "ic"
+    ic_dir.mkdir(parents=True, exist_ok=True)
+    dst = ic_dir / "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
+    if dst.is_file() and dst.stat().st_size > 100_000_000:
+        print(f"[=] Already downloaded: {dst} ({dst.stat().st_size / 1e6:.1f} MB)")
+        return True
+
+    url = "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients/resolve/main/ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
+    tmp = dst.with_suffix(".part")
+    print(f"[*] Downloading LTX-2.5 Ingredients IC-LoRA -> {dst}")
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": "Phosphene/5.2.21"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, tmp.open("wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if total:
+                    print(f"\r    {done / 1e6:.1f} / {total / 1e6:.1f} MB ({done * 100 // total}%)", end="", flush=True)
+        print()
+        tmp.replace(dst)
+        print(f"[✔] Saved LTX-2.5 Ingredients IC-LoRA to {dst}")
+        return True
+    except urllib.error.HTTPError as e:
+        print(f"\n[-] Download failed (HTTP {e.code}): make sure you accepted access on Hugging Face for Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients.")
+        return False
+
+
 def main() -> None:
-    target = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parent)
+    args = sys.argv[1:]
+    do_dl = "--download-ingredients-25" in args
+    hf_token = None
+    filtered = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--download-ingredients-25":
+            i += 1
+        elif args[i] == "--hf-token" and i + 1 < len(args):
+            hf_token = args[i + 1]
+            i += 2
+        else:
+            filtered.append(args[i])
+            i += 1
+    target = filtered[0] if filtered else str(Path(__file__).resolve().parent)
     target_path = Path(target).resolve()
     print(f"[*] Patching Phosphene target: {target_path}")
     patch_pro_token(target_path)
@@ -241,6 +356,9 @@ def main() -> None:
     patch_queue_js(target_path)
     patch_index_html(target_path)
     patch_characters_js(target_path)
+    patch_ltx25_ingredients(target_path)
+    if do_dl:
+        download_ltx25_ingredients(target_path, hf_token=hf_token)
     print(f"[✔] All patches applied to {target_path.name}")
 
 
