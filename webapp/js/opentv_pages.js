@@ -658,16 +658,61 @@ async function wfAiRewriteAll(btn) {
 }
 
 let _otvAiTargetId = '';
+let _otvAiRefPath = '';
+
+async function otvUploadRef(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const r = await (await fetch('/storyboard/opentv-upload-ref', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, data_url: reader.result }),
+      })).json();
+      if (r && r.ok) {
+        _otvAiRefPath = r.path;
+        const th = document.getElementById('otvAiRefThumb');
+        const nm = document.getElementById('otvAiRefName');
+        const cl = document.getElementById('otvAiRefClear');
+        if (th) { th.src = String(reader.result); th.hidden = false; }
+        if (nm) nm.textContent = file.name;
+        if (cl) cl.hidden = false;
+        if (typeof phosToast === 'function') phosToast('تم إرفاق الصورة المرجعية بنجاح.');
+      } else if (typeof phosToast === 'function') {
+        phosToast((r && r.error) || 'تعذر رفع الصورة.', { kind: 'danger' });
+      }
+    } catch (e) {
+      if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function otvClearRef() {
+  _otvAiRefPath = '';
+  const f = document.getElementById('otvAiRefFile');
+  const th = document.getElementById('otvAiRefThumb');
+  const nm = document.getElementById('otvAiRefName');
+  const cl = document.getElementById('otvAiRefClear');
+  if (f) f.value = '';
+  if (th) { th.src = ''; th.hidden = true; }
+  if (nm) nm.textContent = '';
+  if (cl) cl.hidden = true;
+}
+
 function otvOpenAiEdit(id) {
   _otvAiTargetId = id;
+  otvClearRef();
   const item = _otvItems().find(x => x.id === id);
   const modal = document.getElementById('otvAiModal');
   const title = document.getElementById('otvAiModalTitle');
   const box = document.getElementById('otvAiInstruct');
   if (title) {
     title.textContent = item && item._cat === 'skills'
-      ? `تطبيق مهارة الإخراج (${item.title}) على فكرتك`
-      : `تعديل القالب بالذكاء الاصطناعي: ${(item && item.title) || id}`;
+      ? `تطبيق مهارة الإخراج (${item.title}) على فكرتك وصورتك`
+      : `تخصيص القالب بالصور والفكرة: ${(item && item.title) || id}`;
   }
   if (box) box.value = '';
   if (modal) modal.hidden = false;
@@ -683,30 +728,36 @@ async function otvRunAiEdit(dest, btn) {
   const item = _otvItems().find(x => x.id === _otvAiTargetId);
   if (!item) return;
   const inst = (document.getElementById('otvAiInstruct') || {}).value || '';
-  if (!inst.trim()) {
-    if (typeof phosToast === 'function') phosToast('اكتب التعديلات المطلوبة أولاً.');
+  if (!inst.trim() && !_otvAiRefPath) {
+    if (typeof phosToast === 'function') phosToast('اكتب فكرة/تعديلاً أو ارفع صورة مرجعية أولاً.');
     return;
   }
   const shots = (item.prompts || []).filter(p => String(p).trim());
   const orig = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = 'جاري التعديل...'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'جاري التجهيز...'; }
   try {
-    const r = await (await fetch('/prompt/rewrite-shots', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        instruction: inst,
-        shots,
-        aspect: item.aspect_ratio || '9:16',
-        skill_id: item._cat === 'skills' ? item.id : '',
-      }),
-    })).json();
-    if (!r || !r.ok || !Array.isArray(r.shots)) {
-      if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر تعديل القالب.', { kind: 'danger', duration: 6000 });
-      return;
+    let finalShots = shots;
+    if (inst.trim() || item._cat === 'skills') {
+      const r = await (await fetch('/prompt/rewrite-shots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instruction: inst,
+          shots,
+          aspect: item.aspect_ratio || '9:16',
+          skill_id: item._cat === 'skills' ? item.id : '',
+          has_ref: !!_otvAiRefPath,
+        }),
+      })).json();
+      if (!r || !r.ok || !Array.isArray(r.shots)) {
+        if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر تعديل القالب.', { kind: 'danger', duration: 6000 });
+        return;
+      }
+      finalShots = r.shots;
     }
     const engEl = document.getElementById('otvPageEngine');
     const eng = (engEl && engEl.value) || 'ltx';
+    const refPath = _otvAiRefPath;
     otvCloseAiEdit();
     if (dest === 'storyboard') {
       const wfRes = await (await fetch('/workflows/to-storyboard', {
@@ -714,10 +765,11 @@ async function otvRunAiEdit(dest, btn) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: `${item.title || item.id} (معدّل)`,
-          description: inst,
+          description: inst || item.title,
           engine: eng,
           aspect: (item.aspect_ratio || '').includes('16:9') ? '16:9' : '9:16',
-          nodes: r.shots.map((p, idx) => ({ prompt: p, duration_s: 5, title: `لقطة ${idx + 1}` })),
+          ref_image: refPath,
+          nodes: finalShots.map((p, idx) => ({ prompt: p, duration_s: 5, title: `لقطة ${idx + 1}` })),
         }),
       })).json();
       if (wfRes && wfRes.ok) {
@@ -726,16 +778,16 @@ async function otvRunAiEdit(dest, btn) {
         if (typeof workflowSwitch === 'function') workflowSwitch('storyboard');
         if (typeof sbShow === 'function') sbShow('plan');
         if (typeof sbRenderPlan === 'function') sbRenderPlan(wfRes.payload);
-        if (typeof phosToast === 'function') phosToast('تم تعديل القالب وإنشاء القصة المصورة ✨');
+        if (typeof phosToast === 'function') phosToast('تم تجهيز القصة المصورة بصورتك وفكرتك ✨');
       }
     } else {
       _wfCurrent = {
         id: '',
         name: `${item.title || item.id} (معدّل)`,
-        description: inst,
+        description: inst || item.title,
         engine: eng,
         aspect: (item.aspect_ratio || '').includes('16:9') ? '16:9' : '9:16',
-        nodes: r.shots.map((p, idx) => ({
+        nodes: finalShots.map((p, idx) => ({
           id: 'n_' + (idx + 1) + '_' + Date.now(),
           type: 'video',
           title: `لقطة ${idx + 1}`,
@@ -744,7 +796,7 @@ async function otvRunAiEdit(dest, btn) {
         })),
       };
       if (typeof workflowSwitch === 'function') workflowSwitch('workflows');
-      if (typeof phosToast === 'function') phosToast('تم تعديل القالب وفتحه في Workflows ✨');
+      if (typeof phosToast === 'function') phosToast('تم فتح القالب في Workflows ✨');
     }
   } catch (e) {
     if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
@@ -756,7 +808,7 @@ async function otvRunAiEdit(dest, btn) {
 Object.assign(globalThis, {
   templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
-  otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
+  otvUploadRef, otvClearRef, otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
   phosEnhanceEl, wfEnhanceNode, wfAiRewriteAll,
   workflowsPageEnter, wfNew, wfLoadPreset, wfSelectSaved, wfAddNode, wfUpdateNode,
   wfMoveNode, wfDeleteNode, wfSendNodeToTab, wfSave, wfDeleteSaved, wfRunToStoryboard,

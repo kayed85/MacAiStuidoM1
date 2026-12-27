@@ -462,8 +462,15 @@
           <span id="otvAiModalTitle">تعديل القالب بالذكاء الاصطناعي (Prompt Helper)</span>
           <button type="button" class="ghost-btn" onclick="otvCloseAiEdit()">إغلاق ×</button>
         </div>
-        <div style="font-size:12px;opacity:.8">اكتب التعديل الذي تريده بالعربي أو الإنجليزي (مثلاً: بدّل الشخصية إلى فتاة، والمكان إلى شاطئ في دبي، وأضف حقيبة حمراء):</div>
-        <textarea id="otvAiInstruct" class="composer-prompt" rows="3" placeholder="اكتب التعديلات المطلوبة على القالب..."></textarea>
+        <div style="font-size:12px;opacity:.8">ارفع صورة المنتج أو الشخصية (اختياري) واكتب فكرتك أو تعديلك بالعربي أو الإنجليزي:</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <input type="file" id="otvAiRefFile" accept="image/*" hidden onchange="otvUploadRef(this)">
+          <button type="button" class="ghost-btn" onclick="document.getElementById('otvAiRefFile').click()">📎 رفع صورة (منتج / شخصية)</button>
+          <img id="otvAiRefThumb" alt="" hidden style="width:42px;height:42px;object-fit:cover;border-radius:6px;border:1px solid rgba(255,255,255,0.2)">
+          <span id="otvAiRefName" style="font-size:11.5px;opacity:.8"></span>
+          <button type="button" class="ghost-btn" id="otvAiRefClear" hidden onclick="otvClearRef()">إزالة ×</button>
+        </div>
+        <textarea id="otvAiInstruct" class="composer-prompt" rows="3" placeholder="مثلاً: ضع هذا المنتج في يد فتاة داخل مقهى فخم بإضاءة دافئة..."></textarea>
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button type="button" class="ghost-btn" id="otvAiToWfBtn" onclick="otvRunAiEdit('workflow', this)">تعديل وفتح في Workflows ✨</button>
           <button type="button" class="primary-btn" id="otvAiToSbBtn" onclick="otvRunAiEdit('storyboard', this)">تعديل وإنشاء للمودل ✨</button>

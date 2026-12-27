@@ -480,15 +480,23 @@ def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
     policy["draft"]["width"], policy["draft"]["height"] = dw, dh
     policy["final"]["width"], policy["final"]["height"] = fw, fh
     shots = []
+    ref_image = str(payload.get("ref_image") or "").strip()
+    if ref_image and not P.Path(ref_image).is_file():
+        ref_image = ""
     for i, n in enumerate(nodes, start=1):
-        shots.append({
+        s = {
             "uid": P.storyboard.new_shot_uid(),
             "n": i,
             "mode": "text",
             "prompt": str(n.get("prompt") or "").strip(),
             "duration_s": int(n.get("duration_s") or 5),
             "engine": shot_engine,
-        })
+        }
+        if ref_image:
+            s["still"] = ref_image
+            s["still_source"] = "user"
+            s["refs"] = [ref_image]
+        shots.append(s)
     bid = P._sb_new_id(name)
     board = P.storyboard.new_storyboard(bid, name, shots=shots, policy=policy)
     board["engine_mode"] = engine_mode
@@ -496,6 +504,36 @@ def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
     board = P._sb_normalize(board)
     P.storyboard.save_storyboard(P.STATE_DIR, board)
     h._json({"ok": True, "id": board["id"], "payload": P._sb_payload(board)})
+
+
+@post("/storyboard/opentv-upload-ref")
+def post_storyboard_opentv_upload_ref(h, path, qs, ctype) -> None:
+    """Save a user-uploaded product/character reference image into OUTPUT/opentv_refs."""
+    import base64, json, re, uuid
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, _form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    data_url = str(payload.get("data_url") or "").strip()
+    m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", data_url, re.IGNORECASE | re.DOTALL)
+    if not m:
+        h._json({"ok": False, "error": "صيغة الصورة غير مدعومة (PNG/JPG/WEBP فقط)."}, 400)
+        return
+    ext = m.group(1).lower().replace("jpeg", "jpg")
+    try:
+        raw = base64.b64decode(m.group(2))
+    except Exception:
+        h._json({"ok": False, "error": "تعذر قراءة بيانات الصورة."}, 400)
+        return
+    out_dir = P.OUTPUT / "opentv_refs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"ref_{uuid.uuid4().hex[:10]}.{ext}"
+    target.write_bytes(raw)
+    h._json({"ok": True, "path": str(target)})
 
 
 @post("/prompt/rewrite-shots")
@@ -512,12 +550,15 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
         payload = {}
     instruction = str(payload.get("instruction") or "").strip()
     skill_id = str(payload.get("skill_id") or "").strip()
+    has_ref = bool(payload.get("has_ref"))
     shots = [str(s or "").strip() for s in (payload.get("shots") or []) if str(s or "").strip()]
     mode = str(payload.get("mode") or "t2v").lower()
     if mode not in ("t2v", "i2v"):
         mode = "t2v"
+    if not instruction and has_ref:
+        instruction = "Feature the exact product or character from the attached reference image as the main subject"
     if not instruction:
-        h._json({"ok": False, "error": "اكتب الفكرة أو التعديل المطلوب أولاً."}, 400)
+        h._json({"ok": False, "error": "اكتب الفكرة أو ارفع صورة مرجعية أولاً."}, 400)
         return
     playbook = ""
     if skill_id:
