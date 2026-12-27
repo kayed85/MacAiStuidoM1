@@ -97,7 +97,14 @@ function musicPick(id, button) {
   musicFormChanged();
 }
 function musicFormChanged() {
-  const instrumental = document.getElementById('musicInstrumental').checked;
+  let instrumental = Boolean((document.getElementById('musicInstrumental') || {}).checked);
+  const lyricsVal = ((document.getElementById('musicLyrics') || {}).value || '').trim();
+  if (lyricsVal && instrumental) {
+    instrumental = false;
+    const instEl = document.getElementById('musicInstrumental');
+    if (instEl) instEl.checked = false;
+    if (typeof musicFormChanged === 'function') musicFormChanged();
+  }
   document.getElementById('musicLyrics').disabled = instrumental;
   // The lyrics editor (music.js) reads that same flag and goes quiet — the
   // words stay in the boxes, they are just not used while this is on.

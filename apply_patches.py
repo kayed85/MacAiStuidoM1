@@ -193,6 +193,43 @@ def patch_index_html(version_dir: Path) -> bool:
     return True
 
 
+def patch_characters_js(version_dir: Path) -> bool:
+    path = version_dir / "webapp" / "js" / "characters.js"
+    if not path.is_file():
+        return False
+    content = path.read_text(encoding="utf-8")
+    changed = False
+    old_inst = "  const instrumental = document.getElementById('musicInstrumental').checked;"
+    new_inst = '''  let instrumental = Boolean((document.getElementById('musicInstrumental') || {}).checked);
+  const lyricsVal = ((document.getElementById('musicLyrics') || {}).value || '').trim();
+  if (lyricsVal && instrumental) {
+    instrumental = false;
+    const instEl = document.getElementById('musicInstrumental');
+    if (instEl) instEl.checked = false;
+    if (typeof musicFormChanged === 'function') musicFormChanged();
+  }'''
+    if old_inst in content and "const lyricsVal =" not in content:
+        content = content.replace(old_inst, new_inst, 1)
+        changed = True
+        print("[+] Patched characters.js musicInstrumental auto-uncheck")
+
+    old_mode = "function musicStyleChanged() {"
+    new_mode = '''function musicStyleChanged() {
+  const stVal = ((document.getElementById('musicStyle') || {}).value || '').toLowerCase();
+  const modeEl = document.getElementById('musicMode');
+  if (stVal.includes('arabmaqamrock') && modeEl && modeEl.value !== 'off') {
+    modeEl.value = 'off';
+  }'''
+    if old_mode in content and "stVal.includes('arabmaqamrock')" not in content:
+        content = content.replace(old_mode, new_mode, 1)
+        changed = True
+        print("[+] Patched characters.js arabmaqamrock No score auto-switch")
+
+    if changed:
+        path.write_text(content, encoding="utf-8")
+    return True
+
+
 def main() -> None:
     target = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parent)
     target_path = Path(target).resolve()
@@ -203,6 +240,7 @@ def main() -> None:
     patch_flux3(target_path)
     patch_queue_js(target_path)
     patch_index_html(target_path)
+    patch_characters_js(target_path)
     print(f"[✔] All patches applied to {target_path.name}")
 
 
