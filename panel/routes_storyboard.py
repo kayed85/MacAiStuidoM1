@@ -511,14 +511,29 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
     except Exception:
         payload = {}
     instruction = str(payload.get("instruction") or "").strip()
+    skill_id = str(payload.get("skill_id") or "").strip()
     shots = [str(s or "").strip() for s in (payload.get("shots") or []) if str(s or "").strip()]
     mode = str(payload.get("mode") or "t2v").lower()
     if mode not in ("t2v", "i2v"):
         mode = "t2v"
     if not instruction:
-        h._json({"ok": False, "error": "اكتب التعديل المطلوب أولاً."}, 400)
+        h._json({"ok": False, "error": "اكتب الفكرة أو التعديل المطلوب أولاً."}, 400)
         return
-    if not shots:
+    playbook = ""
+    if skill_id:
+        try:
+            import opentv_templates
+            playbook = opentv_templates.get_skill_playbook(skill_id, max_chars=900)
+        except Exception:
+            playbook = ""
+    if playbook and len(shots) <= 1:
+        shots = [
+            f"Shot 1 (Opening Hook): {instruction}",
+            f"Shot 2 (Hero / Main Action): {instruction}",
+            f"Shot 3 (Detail / Climax): {instruction}",
+            f"Shot 4 (Closing Reveal): {instruction}",
+        ]
+    elif not shots:
         shots = [instruction]
     if P.enhance_model_missing():
         h._json(P.gemma3_refusal("Prompt Helper", "its language model, Gemma 3", P.GEMMA), 409)
@@ -531,11 +546,20 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
     out_shots = []
     try:
         for idx, s in enumerate(shots[:8]):
-            combined = (
-                f"Apply this modification: {instruction}. "
-                f"Keep the cinematic framing and camera motion. "
-                f"Output one concise English prompt.\nShot {idx + 1}: {s}"
-            )
+            if playbook:
+                combined = (
+                    f"Act as a film director following these style rules (do NOT mention nodes, DAGs, software, or OpenTV):\n"
+                    f"{playbook[:550]}\n\n"
+                    f"Write Shot {idx + 1} visual prompt in English for this user concept: {instruction}\n"
+                    f"Role of this shot: {s}\n"
+                    f"Output ONLY one vivid visual video prompt describing subject, setting, lighting, and camera motion."
+                )
+            else:
+                combined = (
+                    f"Apply this modification: {instruction}. "
+                    f"Keep the cinematic framing and camera motion. "
+                    f"Output one concise English prompt.\nShot {idx + 1}: {s}"
+                )
             res = P.HELPER.run({
                 "action": "enhance_prompt",
                 "id": f"rw-{int(P.time.time() * 1000)}-{idx}",
@@ -652,11 +676,12 @@ def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
         beats = list(cat.get("structure") or [])
         raw_prompts = [f"{title} — {b}: cinematic framing, expressive lighting, smooth camera motion" for b in beats]
     elif skill is not None:
-        sp = (skill.get("starterPromptEn") or skill.get("summaryEn") or title).strip()
+        s_title = skill.get("titleEn") or title
+        s_sum = skill.get("summaryEn") or ""
         raw_prompts = [
-            f"{sp} — Opening hook shot, strong subject focus, cinematic lighting",
-            f"{sp} — Main action / detail shot, smooth camera movement",
-            f"{sp} — Closing reveal shot, clean composition",
+            f"Opening hook shot ({s_title}): {s_sum}, dramatic lighting, crisp subject focus",
+            f"Main hero shot ({s_title}): smooth cinematic camera movement, rich detail, natural motion",
+            f"Closing reveal shot ({s_title}): clean composition, warm rim light",
         ]
     elif ptpl is not None:
         raw_p = str(ptpl.get("prompt") or ptpl.get("summary") or title).strip()

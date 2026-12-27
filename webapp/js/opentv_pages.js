@@ -164,9 +164,12 @@ function otvPageRender() {
         ${prompts.map((p, i) => `<div class="sb-opentv-preview-shot"><b>لقطة ${i + 1}:</b> ${_esc(p)}</div>`).join('')}
       </div>` : '';
     const isImageTpl = (item._surface === 'image' || item._cat === 'image');
+    const isSkillTpl = (item._cat === 'skills');
     const actionBtn = isImageTpl
       ? `<button type="button" class="primary-btn" onclick="otvPageSendToImage('${_esc(item.id)}')">إرسال للصور (FLUX 3)</button>`
-      : `<button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء بـ ${engLabel}</button>`;
+      : (isSkillTpl
+        ? `<button type="button" class="primary-btn" onclick="otvOpenAiEdit('${_esc(item.id)}')">تطبيق المهارة على فكرتي ✨</button>`
+        : `<button type="button" class="primary-btn" onclick="otvPageCreate('${_esc(item.id)}')">إنشاء بـ ${engLabel}</button>`);
     return `
       <div class="otv-full-card">
         <div>
@@ -181,7 +184,7 @@ function otvPageRender() {
         </div>
         <div class="sb-opentv-card-actions">
           <button type="button" class="ghost-btn" onclick="otvPageTogglePreview('${_esc(item.id)}')">${isOpen ? 'إخفاء' : 'معاينة'}</button>
-          <button type="button" class="ghost-btn" onclick="otvOpenAiEdit('${_esc(item.id)}')">تعديل ✨</button>
+          ${isSkillTpl ? '' : `<button type="button" class="ghost-btn" onclick="otvOpenAiEdit('${_esc(item.id)}')">تعديل ✨</button>`}
           <button type="button" class="ghost-btn" onclick="otvPageToWorkflow('${_esc(item.id)}')">Workflow</button>
           ${actionBtn}
         </div>
@@ -661,7 +664,11 @@ function otvOpenAiEdit(id) {
   const modal = document.getElementById('otvAiModal');
   const title = document.getElementById('otvAiModalTitle');
   const box = document.getElementById('otvAiInstruct');
-  if (title) title.textContent = `تعديل القالب بالذكاء الاصطناعي: ${(item && item.title) || id}`;
+  if (title) {
+    title.textContent = item && item._cat === 'skills'
+      ? `تطبيق مهارة الإخراج (${item.title}) على فكرتك`
+      : `تعديل القالب بالذكاء الاصطناعي: ${(item && item.title) || id}`;
+  }
   if (box) box.value = '';
   if (modal) modal.hidden = false;
   if (box) box.focus();
@@ -687,7 +694,12 @@ async function otvRunAiEdit(dest, btn) {
     const r = await (await fetch('/prompt/rewrite-shots', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instruction: inst, shots, aspect: item.aspect_ratio || '9:16' }),
+      body: JSON.stringify({
+        instruction: inst,
+        shots,
+        aspect: item.aspect_ratio || '9:16',
+        skill_id: item._cat === 'skills' ? item.id : '',
+      }),
     })).json();
     if (!r || !r.ok || !Array.isArray(r.shots)) {
       if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر تعديل القالب.', { kind: 'danger', duration: 6000 });

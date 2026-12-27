@@ -35,6 +35,20 @@ def list_director_skills() -> list[dict]:
     return [{"id": p.name} for p in sorted(SKILLS_DIR.iterdir()) if p.is_dir()]
 
 
+def get_skill_playbook(skill_id: str, max_chars: int = 1200) -> str:
+    """Return concise director rules from opentv_library/skills/<id>/SKILL.md."""
+    md = SKILLS_DIR / str(skill_id or "").strip() / "SKILL.md"
+    if not md.is_file():
+        return ""
+    text = md.read_text(encoding="utf-8", errors="ignore")
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            text = parts[2]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("```")]
+    return "\n".join(lines)[:max_chars]
+
+
 def get_template_prompt_guide(template_id: str) -> str:
     """Return a concise director guide for a given OpenTV template or category."""
     data = load_featured_templates()
