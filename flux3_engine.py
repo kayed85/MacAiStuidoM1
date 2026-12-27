@@ -29,9 +29,9 @@ INSTALL_BUDGET = 3 * 1024**3
 PACKS = json.loads((ROOT / "data/flux3_models.json").read_text())
 PRESETS = {
     f"flux3_{variant}_q{q}": {"variant": variant, "quantize": q,
-        "steps": 50 if variant == "base" else 16,
+        "steps": 50 if variant == "base" else 4,
         "guidance": 3.5 if variant == "base" else None,
-        "label": f"{CREDIT} / {'Base Quality' if variant == 'base' else 'Standard'} / Q{q}"}
+        "label": f"{CREDIT} / {'Base Quality' if variant == 'base' else 'Turbo 4-Step'} / Q{q}"}
     for variant in ("distilled", "base") for q in (8, 6, 4)
 }
 

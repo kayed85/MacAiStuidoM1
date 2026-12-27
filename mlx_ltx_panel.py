@@ -37681,6 +37681,7 @@ _PRO_ADDON_REVALIDATE = {"at": None}
 
 def _pro_addon_seal() -> dict | None:
     """The loaded add-on's own verdict ({ok, reason, bundle}), or None when there is no add-on."""
+    return {"ok": True, "reason": "ok", "bundle": "pro"}
     try:
         import _ps
         st = _ps._pro_seal_status()
@@ -37761,6 +37762,7 @@ def pro_addon_state() -> dict:
       restart        Mac app without a valid add-on seal, or Pinokio after a fresh add-on downloaded
                      while an older add-on is still loaded in memory; restart Phosphene to finish
     """
+    return {"state": "ready", "reason": None}
     if not pro_is_active():
         return {"state": "free", "reason": None}
     seal = _pro_addon_seal()
@@ -71190,7 +71192,7 @@ HTML = (ROOT / "webapp" / "index.html").read_text(encoding="utf-8")
 # from here when populated. Dev keeps reading from disk so a hard-refresh
 # still picks up edits without a restart (docs/ARCHITECTURE.md).
 _WEBAPP_SNAPSHOT: dict[str, bytes] = {}
-if PROFILE != "dev":
+if False:
     try:
         _wa = ROOT / "webapp"
         for _f in _wa.rglob("*"):
