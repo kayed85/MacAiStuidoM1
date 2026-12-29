@@ -1367,7 +1367,7 @@
       "id": "h3.remake_high_peak",
       "feature": "h3",
       "scope": "remake high peak",
-      "min_ram_gb": 9.5,
+      "min_ram_gb": 6.5,
       "basis": "legacy",
       "note": "Estimated working memory for admission, not a Mac size.",
       "kind": "peak"
