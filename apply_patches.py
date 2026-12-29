@@ -52,6 +52,8 @@ def patch_ram_limits(version_dir: Path) -> bool:
         "ace.reserve": 0.8,
         "flux3.multi_ref": 16,
         "flux3.large": 16,
+        "remake.quick_fixed": 6.5,
+        "remake.quick": 8.5,
     }
     changed = 0
     for gate in data.get("gates", []):

@@ -597,7 +597,7 @@
       "id": "remake.quick_fixed",
       "feature": "remake",
       "scope": "quick fixed",
-      "min_ram_gb": 15.0,
+      "min_ram_gb": 6.5,
       "basis": "legacy",
       "note": "Estimated working memory for admission, not a Mac size.",
       "kind": "peak"
@@ -886,7 +886,7 @@
       "id": "remake.quick",
       "feature": "remake",
       "scope": "quick",
-      "min_ram_gb": 21.1,
+      "min_ram_gb": 8.5,
       "basis": "legacy",
       "note": "Estimated working memory for admission, not a Mac size.",
       "kind": "peak"
