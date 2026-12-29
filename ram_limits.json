@@ -1340,7 +1340,7 @@
       "id": "h3.remake_high",
       "feature": "h3",
       "scope": "remake high",
-      "min_ram_gb": 24,
+      "min_ram_gb": 16,
       "basis": "legacy",
       "note": "Minimum installed memory for this option.",
       "kind": "floor"
@@ -1367,7 +1367,7 @@
       "id": "h3.remake_high_peak",
       "feature": "h3",
       "scope": "remake high peak",
-      "min_ram_gb": 15.84,
+      "min_ram_gb": 9.5,
       "basis": "legacy",
       "note": "Estimated working memory for admission, not a Mac size.",
       "kind": "peak"

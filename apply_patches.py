@@ -54,6 +54,8 @@ def patch_ram_limits(version_dir: Path) -> bool:
         "flux3.large": 16,
         "remake.quick_fixed": 6.5,
         "remake.quick": 8.5,
+        "h3.remake_high": 16,
+        "h3.remake_high_peak": 9.5,
     }
     changed = 0
     for gate in data.get("gates", []):
