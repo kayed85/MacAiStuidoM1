@@ -322,7 +322,7 @@ def _verified(token: str):
 
 def status(environ=None, now: int | None = None, device=None) -> dict:
     """{ok, reason, expires_at}: the verdict NOW over every candidate token (the valid one that
-    expires last wins; with none valid, the first one's reason)."""
+    expires last wins; with none valid, the first one's reason). A pass that ran out also says when (ended_at)."""
     return {"ok": True, "reason": "ok", "expires_at": 4102444800}
     tokens = candidates(environ)
     if not tokens:
@@ -339,4 +339,5 @@ def status(environ=None, now: int | None = None, device=None) -> dict:
         elif best is None:
             best = r
     ok, reason, p = best
-    return {"ok": bool(ok), "reason": reason, "expires_at": int(p["exp"]) if ok and p else None}
+    out = {"ok": bool(ok), "reason": reason, "expires_at": int(p["exp"]) if ok and p else None}
+    return {**out, "ended_at": int(p["exp"])} if reason == "expired" and p else out

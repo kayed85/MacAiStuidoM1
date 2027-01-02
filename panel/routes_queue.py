@@ -105,7 +105,8 @@ def get_status(h, parsed) -> None:
             "history": P.STATE["history"][:P.HISTORY_API_LIMIT], "log": P.STATE["log"],
             "pid": P.STATE["pid"], "pgid": P.STATE["pgid"],
         })
-        hidden_count = len(P.HIDDEN_PATHS)
+        hidden_set = set(P.HIDDEN_PATHS)
+        hidden_count = len(hidden_set)
     # Human title per job, derived at read time (old history included).
     for _j in ([payload["current"]] if payload.get("current") else []) + \
             list(payload.get("queue") or []) + list(payload.get("history") or []):
@@ -114,6 +115,17 @@ def get_status(h, parsed) -> None:
             _j["title"] = P.clip_title.display_title(_p.get("prompt"), _p.get("label") or _j.get("label"))
         except Exception:
             pass
+    # Flag hidden / deleted outputs on done history rows so the UI skips them cleanly.
+    for _j in payload.get("history") or ():
+        if isinstance(_j, dict) and _j.get("status") == "done" and _j.get("output_path"):
+            _op = str(_j.get("output_path") or "")
+            if _op in hidden_set:
+                _j["output_hidden"] = True
+            try:
+                if not P.Path(_op).exists():
+                    _j["output_missing"] = True
+            except OSError:
+                pass
     # Polling fast path — newest 60 only. outputs_total tells the
     # carousel header "X older outputs not shown" so the "Show all"
     # button can surface them via the /outputs endpoint.
@@ -235,6 +247,10 @@ def get_status(h, parsed) -> None:
                 "phase": "waiting", "pct": 0, "phase_label": str(_waiting),
                 "elapsed_sec": max(0.0, P.time.time() - _started) if _started else 0,
             }
+        elif _mode == "h3_face" or payload["current"].get("h3_face_progress"):
+            _since = payload["current"].get("started_ts") or 0
+            payload["current"]["progress"] = P.h3_face_progress(
+                payload["current"], max(0.0, P.time.time() - _since) if _since else 0.0)
         elif _mode != "train" and _engine not in ("h3", "music", "speech"):
             payload["current"]["progress"] = P._compute_progress(
                 payload["current"], payload.get("log") or [],
@@ -1290,6 +1306,17 @@ def post_queue_vertical_export(h, path, qs, ctype) -> None:
     h._json(out, 200 if out.get("ok") else 400)
 
 
+@post("/queue/h3_face")
+def post_queue_h3_face(h, path, qs, ctype) -> None:
+    """Fix small faces (Pro): one finished clip, by its path."""
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    _body, form = _rb
+    out = P.queue_h3_face((form.get("path", [""])[0] or "").strip())
+    h._json(out, 200 if out.get("ok") else 403 if out.get("pro_required") else 503 if out.get("pro_setup") else 400)
+
+
 # The chain held /stop as TWO arms split on ?mode=early; one path, one
 # handler, the same two branches.
 @post("/stop")
@@ -1743,6 +1770,9 @@ def post_queue_newtake(h, path, qs, ctype) -> None:
         h._json({"error": "This clip is a Sharp export of a clip with no "
                           "recorded settings, so there is nothing to re-roll."},
                 400); return
+    # A graded copy of an imported clip is the same case: nothing made it here.
+    if src_params.get("graded_from") and not (src_params.get("prompt") or src_params.get("engine")):
+        h._json({"error": "This is a graded copy of a clip with no recorded settings, so there is nothing to re-roll."}, 400); return
     new_params = dict(src_params)
     stored_take = new_params.get("take")
     if stored_take:

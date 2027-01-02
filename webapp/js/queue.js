@@ -822,6 +822,7 @@ async function ltxFinishActive() {
     setTemporalMode(p.long_mode === 'windows' ? 'windows' : p.temporal_mode || 'native');
     document.getElementById('hdr').value = p.hdr ? 'on' : 'off';
     document.getElementById('crisperToggle').checked = !!p.crisper_detail;
+    globalThis.crisperRender?.(true);
     document.getElementById('pro_speedup_choice').value = p.pro_speedup_choice || 'on';
     document.getElementById('pro_fast_draft').value = p.pro_fast_draft || 'off';
     refreshLtxPickerSizes({force: true, finishTarget: target});
@@ -2776,6 +2777,9 @@ function snapA2VSizeToImage(path) {
     const snap32 = (v) => Math.max(256, Math.min(1920, Math.round(v / 32) * 32));
     wEl.value = String(snap32(newW));
     hEl.value = String(snap32(newH));
+    if (typeof setA2vH3Orientation === 'function') {
+      try { setA2vH3Orientation(probe.naturalHeight > probe.naturalWidth ? 'portrait' : 'landscape'); } catch (e) {}
+    }
     if (typeof audioStudioDurationChanged === 'function') {
       try { audioStudioDurationChanged(); } catch (e) {}
     }
@@ -3804,7 +3808,6 @@ function _pxSetStart(path) {
   if (focus) focus.value = '0.5';
   if (path && currentMode !== 'i2v') setMode('i2v');
   if (typeof pickerSetImage === 'function') pickerSetImage('image', path);
-  if (!path && currentMode === 'i2v') setMode('t2v');
 }
 function _pxFill(target, path) {
   if (!target || !path) return;
@@ -4584,18 +4587,9 @@ function _queueAddNote(res) {
 }
 
 async function api(path, method = 'GET', body = null) {
-  // The second argument is a METHOD STRING, not a fetch options object — and
-  // that is a genuinely surprising signature, because everything else in the
-  // browser takes `{method, body}`. Both of v4.0's new actions (Stop early,
-  // Storage → Remove) were written against the shape everyone expects, and
-  // `fetch(path, {method: {method:'POST'}})` THROWS before the request leaves
-  // the page: "'[object Object]' is not a valid HTTP method." Two headline
-  // features were dead in the UI while both servers behaved perfectly, because
-  // each was proved with curl instead of with the button.
-  //
-  // So the helper now accepts either shape. This is not politeness towards a
-  // typo: the options-object form is the conventional one, and a helper that
-  // silently throws on it will keep collecting this bug forever.
+  // Support both a method string and the conventional fetch options object.
+  // Passing an object straight through as the method broke Stop early and
+  // Remove before either request reached the server.
   if (method && typeof method === 'object') {
     body = (method.body != null) ? method.body : body;
     method = method.method || 'GET';
@@ -4619,6 +4613,15 @@ async function api(path, method = 'GET', body = null) {
     err.code = code;
     err.body = body;
     throw err;
+  }
+  // The download endpoint explains how to resolve a conflict. Other callers
+  // rely on the literal 'busy' sentinel to decide when to retry.
+  if (r.status === 409 && path === '/models/download') {
+    const conflict = await r.json().catch(() => null);
+    if (typeof conflict?.error === 'string' && conflict.error.trim()) return conflict;
+    return {
+      error: T('choose.busy', 'Your earlier choices are still downloading. Wait for them to finish.')
+    };
   }
   return r.status === 409 ? { error: 'busy' } : r.json().catch(() => ({}));
 }
@@ -5729,6 +5732,10 @@ async function poll() {
     _STATUS_TAGS = tags || null;
     _pollAppliedSerial = requestSerial;
     notifyJobsDone(s);
+    // Pro came or went since the page was drawn (a late licence answer, a renewed pass): ask once, then the page follows.
+    // A member who waits for a new pass is looked at once a minute: the wait can end either way.
+    const proAskAfter = typeof s.pro_active !== 'boolean' ? 0 : s.pro_active !== !!document.documentElement.dataset.pro ? 10000 : document.documentElement.dataset.proWait ? 60000 : 0;
+    if (proAskAfter && Date.now() - (globalThis._proAskedAt || 0) > proAskAfter && typeof proStatusRefresh === 'function') { globalThis._proAskedAt = Date.now(); proStatusRefresh(); }
     if (typeof starCardPoll === 'function') { try { starCardPoll(s); } catch (_) {} }
     _POLL_FAILS = 0;
     _setOfflineBanner(false);
@@ -6445,7 +6452,7 @@ async function poll() {
       // batch/One-Shot/image/music/upscale row stays view-only rather than
       // silently mis-restoring into the wrong tab.
       const editable = !j.params.take && j.params.engine !== 'music'
-        && !['image', 'train', 'upscale', 'sharp_export', 'vertical_export'].includes(j.params.mode);
+        && !['image', 'train', 'upscale', 'sharp_export', 'vertical_export', 'h3_face', 'grade_export'].includes(j.params.mode);
       return `
       <li data-job-id="${escapeHtml(j.id)}"${editable ? ` class="q-row-editable" onclick="editQueuedJob('${j.id}')" title="Click to edit this queued job"` : ''}>
         <span class="pos">#${i+1}</span>
@@ -6467,7 +6474,10 @@ async function poll() {
   const hl = document.getElementById('historyList');
   // Apply the All / Videos / Photos filter (set by setRecentFilter).
   const filterPhotos = (window.recentFilter || 'all');
+  const _showingHidden = (typeof filterMode !== 'undefined' && filterMode === 'hidden');
   const filtered = s.history.filter(j => {
+    if (j && j.status === 'done' && j.output_missing) return false;
+    if (j && j.status === 'done' && j.output_hidden && !_showingHidden) return false;
     if (filterPhotos === 'all') return true;
     const isPhoto = (j.params && j.params.mode === 'image');
     const isSong = !!(j.params && j.params.engine === 'music');
@@ -6481,8 +6491,8 @@ async function poll() {
   // NOTE: this block is INLINE IN poll(), not a function — an early return
   // here would abort the whole poll (outputs, version, banners). Guard, never
   // return, exactly like the queue memo above.
-  const hSig = filterPhotos + '|' + filtered.slice(0, 20)
-    .map(j => j.id + '|' + j.status + '|' + (j.output_path || '') + '|' + (j.warning || '') + '|' + (j.pro_hint ? (j.pro_hint.lane || '1') : '')).join(';');
+  const hSig = filterPhotos + '|' + (_showingHidden ? '1' : '0') + '|' + filtered.slice(0, 20)
+    .map(j => j.id + '|' + j.status + '|' + (j.output_path || '') + '|' + (j.output_hidden ? 'h' : '') + (j.output_missing ? 'm' : '') + '|' + (j.warning || '') + '|' + (j.pro_hint ? (j.pro_hint.lane || '1') : '')).join(';');
   if (window._lastHistorySig !== hSig) {
   window._lastHistorySig = hSig;
   if (!filtered.length) {
@@ -6615,9 +6625,14 @@ async function poll() {
     // the live stage, not an output, owns the player. Let renderLiveStage()
     // below perform its preview-backed handoff; auto-selecting here would
     // destroy the last estimate one line before the seamless swap can use it.
-    if (stageMayAutoSelectOutput()) {
+    if (activePath && typeof findOutputByPath === 'function' && !findOutputByPath(activePath) && !window._liveStageOwnsPlayer) {
       const visible = filteredMainOutputs();
       if (visible.length) selectOutput(visible[0].path, { autoplay: false });
+      else if (typeof clearPlayerToEmpty === 'function') clearPlayerToEmpty();
+    } else if (stageMayAutoSelectOutput()) {
+      const visible = filteredMainOutputs();
+      if (visible.length) selectOutput(visible[0].path, { autoplay: false });
+      else if (typeof clearPlayerToEmpty === 'function') clearPlayerToEmpty();
     }
     // If the saved filter (from localStorage) selects a kind that's not
     // in /status's top-60, the carousel is empty on boot and the user
@@ -7660,13 +7675,41 @@ function animateFromPhoto(payload) {
   // Use the existing image picker helper so the preview tile updates
   // alongside the hidden form field. Pass snapAspect:false to keep
   // whatever aspect the user already had selected (matches loadParams).
+  // A framed shot from Image Studio brings its own shape: nothing is cropped.
   if (typeof pickerSetImage === 'function') {
-    pickerSetImage('image', payload.path, { snapAspect: false });
+    pickerSetImage('image', payload.path, { snapAspect: payload.framed === true });
   } else {
     document.getElementById('image').value = payload.path;
   }
-  if (payload.prompt) {
-    document.getElementById('prompt').value = payload.prompt;
+  // `ownWords`: the words belong to this picture, even when there are none. The last shot's line stayed under the next one.
+  if (payload.prompt || payload.ownWords) {
+    document.getElementById('prompt').value = payload.prompt || '';
+  }
+  // Automatically carry over placed Image Studio 2.0 character(s) & connected voice
+  // so characters like Bizarro immediately speak in their own voice (no manual Re-Voice!).
+  const castIds = Array.isArray(payload.character_ids) && payload.character_ids.length
+    ? payload.character_ids
+    : (payload.character_id ? [payload.character_id] : []);
+  if (castIds.length) {
+    if (typeof applyCharacterSelections === 'function') {
+      applyCharacterSelections(castIds);
+    } else if (typeof selectManualCharacter === 'function' && payload.character_id) {
+      selectManualCharacter(payload.character_id);
+    }
+  }
+  if (payload.voice_id || castIds.length) {
+    const noVoice = document.getElementById('noVoice');
+    if (noVoice) noVoice.checked = false;
+    const renderVoice = document.getElementById('renderVoice');
+    if (renderVoice) {
+      const targetVoice = payload.voice_id || 'inherit';
+      if (Array.from(renderVoice.options || []).some(o => o.value === targetVoice)) {
+        renderVoice.value = targetVoice;
+      } else {
+        renderVoice.value = 'inherit';
+      }
+    }
+    if (typeof voicesSyncRenderField === 'function') voicesSyncRenderField();
   }
   // Scroll the form pane to the top so the image picker + prompt are
   // immediately visible.
@@ -8094,7 +8137,12 @@ function buildViewerBar(video) {
     const d = video.duration;
     if (isFinite(d) && d > 0) video.currentTime = d * (parseFloat(seek.value) / 1000);
   });
-  seek.addEventListener('change', () => { seeking = false; });
+  const endSeek = () => { seeking = false; };
+  seek.addEventListener('change', endSeek);
+  seek.addEventListener('pointerup', endSeek);
+  seek.addEventListener('pointercancel', endSeek);
+  seek.addEventListener('blur', endSeek);
+  bar.addEventListener('click', (e) => e.stopPropagation());
   mute.addEventListener('click', () => {
     viewerBarMute(video);
     vol.classList.add('open');
@@ -8125,6 +8173,21 @@ function attachStageViewerBar(video) {
   const bar = buildViewerBar(video);
   bar.classList.add('vbar-stage');
   video.insertAdjacentElement('afterend', bar);
+  let ro = null;
+  const syncCompact = () => {
+    if (!bar.isConnected) {
+      if (ro) ro.disconnect();
+      return;
+    }
+    const w = bar.clientWidth;
+    if (w > 0) bar.classList.toggle('is-compact', w < 340);
+  };
+  if (typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(syncCompact);
+    ro.observe(bar);
+  }
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncCompact);
+  else syncCompact();
   return bar;
 }
 // The full-screen viewer: the picture and the bar are one column.
@@ -8477,7 +8540,7 @@ function selectOutput(path, options) {
   const overlayActions = document.getElementById('playerOverlayActions');
   if (overlayTop) {
     overlayTop.style.display = '';
-    const _fallbackName = _pathStr.split('/').pop() || '';
+    const _fallbackName = (_pathStr.split('/').pop() || '').replace(/^\d{13}_/, '');       // an upload carries the moment it came in; people know it by its name
     document.getElementById('playerOverlayName').textContent = o ? o.name : _fallbackName;
     const rel = o ? _relTimeFromMtime(o.mtime) : '';
     const sizeLbl = o ? `${o.size_mb.toFixed(1)} MB` : '';
@@ -9026,6 +9089,8 @@ function openExpandLightbox() {
   if (actions) {
     actions.innerHTML = (!isPhoto && !isAudio) ? `
       <button type="button" class="ghost-btn" onclick="revoiceOpen(${escapeHtml(JSON.stringify(o.path))})">${T('queue.revoice_action', 'Re-voice')} <span class="pro-tag${!!document.documentElement.dataset.pro ? ' pro-on' : ''}">${!!document.documentElement.dataset.pro ? 'Pro ✓' : 'Pro'}</span></button>
+      <button type="button" class="ghost-btn" data-pro-studio="grade" onclick="gradeOpen(${escapeHtml(JSON.stringify(o.path))})">${T('grade.action', 'Grade')} <span class="pro-tag" data-pro-feature="grade">Pro</span></button>
+      <button type="button" class="ghost-btn" onclick="h3FaceActive()" title="${TA('queue.h3_face_hint', 'Hailuo H3 redraws each small face up close and puts it back. The rest of the picture and the sound stay as they are. Each face takes a little over 4 minutes for a 5-second clip on an M4 Max.')}">${T('queue.h3_face', 'Fix small faces')} <span class="pro-tag" data-pro-feature="h3-small-faces">Pro</span></button>
       <button type="button" class="ghost-btn" onclick="sharpExportActive()">${T('queue.sharp_export', 'Sharp export')}</button>
       <button type="button" class="ghost-btn" onclick="verticalExportActive('9:16')" title="${TA('queue.a_9_16_copy_with', 'A 9:16 copy with a blurred fill above and below')}">${T('queue.make_it_vertical', 'Make it vertical')}</button>
       <button type="button" class="ghost-btn" onclick="verticalExportActive('4:5')" title="${TA('queue.a_4_5_copy_with', 'A 4:5 copy with a blurred fill above and below')}">4:5</button>
@@ -9075,7 +9140,7 @@ function closeExpandLightbox() {
     // output over the timeline), and with ⌘ / ⌃ / ⌥ held they are somebody
     // else's chord — ⌘F is Find.
     if (e.key !== 'Escape' && (e.metaKey || e.ctrlKey || e.altKey
-        || document.body.dataset.workflow === 'editor')) return;
+        || document.body.dataset.workflow === 'editor' || (document.body.dataset.workflow === 'studio' && !isOpen))) return;
     if (e.key === 'Escape' && isOpen) {
       closeExpandLightbox();
       e.preventDefault();
@@ -9255,8 +9320,35 @@ function editPhotoActive() {
 // way (the file never moves), but the UI now says so and gives Undo right
 // where the click happened, plus a "Hidden" toggle in the Outputs filters
 // (see setHiddenFilter) for anyone who dismissed the toast.
+function clearPlayerToEmpty() {
+  activePath = null;
+  const wrap = document.getElementById('playerWrap');
+  if (wrap) {
+    wrap.classList.add('empty');
+    wrap.innerHTML =
+      '<div class="ps-empty">' +
+        '<div class="ps-empty-icon" aria-hidden="true">' +
+          '<svg width="56" height="56" viewBox="0 0 56 56" fill="none">' +
+            '<circle cx="28" cy="28" r="22" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.35"/>' +
+            '<path d="M23 19 L37 28 L23 37 Z" fill="currentColor" fill-opacity="0.45"/>' +
+          '</svg>' +
+        '</div>' +
+        '<div class="ps-empty-title">' + escapeHtml(T('queue.empty_no_outputs', 'No outputs yet')) + '</div>' +
+        '<div class="ps-empty-sub">' + escapeHtml(T('queue.empty_generate_sub', 'Generate something on the left and the result lands here.')) + '</div>' +
+      '</div>';
+  }
+  const ovTop = document.getElementById('playerOverlayTop');
+  if (ovTop) ovTop.style.display = 'none';
+  const ovAct = document.getElementById('playerOverlayActions');
+  if (ovAct) ovAct.style.display = 'none';
+  if (typeof updateModelCredit === 'function') { try { updateModelCredit(''); } catch (e) {} }
+}
+
 async function hide(path) {
   await fetch('/output/hide?path='+encodeURIComponent(path),{method:'POST'});
+  if (typeof activePath !== 'undefined' && activePath === path && !(typeof filterMode !== 'undefined' && filterMode === 'hidden') && typeof clearPlayerToEmpty === 'function') {
+    clearPlayerToEmpty();
+  }
   outputsCacheMutated([path]); currentOutputs = []; poll();
   const name = String(path).split('/').pop();
   const el = phosToast(T('queue.hidden', 'Hidden · ') + name, { kind: 'success', duration: 7000 });
@@ -9301,6 +9393,7 @@ async function deleteOutput(path) {
       if (lb && lb.style.display === 'flex' && typeof closeExpandLightbox === 'function') {
         closeExpandLightbox();
       }
+      if (typeof clearPlayerToEmpty === 'function') clearPlayerToEmpty();
     }
     // The Show-all cache too, or filteredMainOutputs() resurrects it (UI-06).
     outputsCacheMutated([path]);
@@ -9809,6 +9902,26 @@ function faceFixActive() {
   return faceFixClip(activePath, { btnId: 'faceFixBtn' });
 }
 
+// Fix small faces (Pro): Hailuo H3 redraws each small face of the clip up close and puts it back. A new file; the rest of
+// the picture and the sound stay as they are.
+async function h3FaceClip(path) {
+  if (!path) { phosToast(T('queue.pick_a_clip_first', 'Pick a clip first.'), {}); return null; }
+  if (!document.documentElement.dataset.pro) { openProModal(null, 'feature_gate', null, 'chip.h3-small-faces'); return null; }
+  let r;
+  try { r = await (await fetch('/queue/h3_face', { method: 'POST', body: new URLSearchParams({ path }) })).json(); }
+  catch (e) { r = { ok: false, error: String(e) }; }
+  if (r && r.pro_required) { openProModal(null, 'feature_gate', null, 'chip.h3-small-faces'); return r; }
+  if (!r || !r.ok) {
+    phosToast((r && r.error) || T('queue.h3_face_failed', 'Fix small faces could not be queued.'), { kind: 'danger', duration: 9000 });
+    return r;
+  }
+  phosToast(r.duplicate ? T('queue.h3_face_twice', 'Fix small faces is already queued for this clip.')
+    : T('queue.h3_face_queued', 'Fix small faces is queued. A new clip lands next to this one. Each face takes a little over 4 minutes for a 5-second clip on an M4 Max.'), { kind: 'success', duration: 6000 });
+  try { poll(); } catch (e) {}
+  return r;
+}
+function h3FaceActive() { return h3FaceClip(activePath); }
+
 // ---- VC-18/37: the clip toolbar's "More" menu ------------------------------
 // Sharp export, Use last frame, Open in Editor, Reveal in Finder — four
 // actions that don't earn a permanent icon slot next to Params/Extend/
@@ -10025,11 +10138,15 @@ function shareActive() {
 
 async function openClipInEditor(path) {
   if (!path) { phosToast(T('queue.pick_a_clip_first', 'Pick a clip first.'), {}); return; }
-  if (!(typeof SB !== 'undefined' && SB.boards && SB.boards.length)) {
-    phosToast(T('queue.create_a_film_in_storyboard', 'Create a film in Storyboard first — then a clip can join it in the Editor.'), {});
-    return;
+  // The film that is open in the Editor takes it, else the newest one. With no film yet the clip starts one, the same empty
+  // one the Editor itself opens with.
+  const open = typeof SBE !== 'undefined' && SBE.open ? SBE.id : '';
+  if (open && (SBE.pool || []).some(row => row.path === path)) { edOpenBoard(open); return; }      // it is in that film already
+  let id = open || (typeof SB !== 'undefined' && SB.boards && SB.boards.length ? (SB.boards[0] || {}).id : '');
+  if (!id) {
+    try { id = (await (await fetch('/storyboard/new-sequence', { method: 'POST', body: new URLSearchParams() })).json()).id; } catch (_) { id = ''; }
+    if (!id) { phosToast(T('agentMode.door.no_answer', 'Phosphene did not answer. Try again in a moment. If it stays like this, quit and reopen Phosphene.'), { kind: 'danger' }); return; }
   }
-  const id = (SB.boards[0] || {}).id;
   const fd = new URLSearchParams();
   fd.set('id', id); fd.set('path', path);
   let r;
@@ -10756,6 +10873,11 @@ async function loadParams(recipe) {
   // rendered on Anchor clears a leftover Inspire.
   if (typeof setI2vRefMode === 'function') {
     try { setI2vRefMode(p.i2v_reference_mode || 'anchor'); } catch (e) {}
+    // Crisper detail too: "Update job" posts the whole form, and a clip queued with it came out without it.
+    try {
+      const crisper = document.getElementById('crisperToggle');
+      if (_queueEdit && _recipeEngine !== 'h3' && crisper) { crisper.checked = !!p.crisper_detail; globalThis.crisperRender?.(true); }
+    } catch (e) {}
   }
   // SLIDING WINDOWS ARE STORED AS long_mode (LTX-05). make_job turns the
   // form's temporal_mode=windows into long_mode=windows + temporal_mode=native,
@@ -11387,6 +11509,7 @@ function renderOutputInfoBody(path, data) {
     keyframe: keyframeModeLabel,
     extend: T('queue.extend', 'Extend'),
     upscale: FACE_FIX_NAME,
+    h3_face: T('queue.h3_face', 'Fix small faces'),
     restore: T('queue.colorize', 'Colorize'),
     control: T('queue.motion_control', 'Motion Control'),
     ingredients: T('queue.ingredients', 'Ingredients'),
@@ -11746,6 +11869,7 @@ function cancelEditingQueuedJob() {
   _editingQueuedJobId = null;
   const banner = document.getElementById('queueEditBanner');
   if (banner) banner.hidden = true;
+  globalThis.crisperRender?.();                         // the form goes back to the person's own switch
 }
 async function updateQueuedJob() {
   if (!_editingQueuedJobId) return;
@@ -12707,6 +12831,7 @@ async function _draftDropIfMissing(path, stillSet, clear, what) {
   if (!d || d.exists !== false || !stillSet()) return;
   clear();
   const name = String(path).split('/').pop();
+  if (document.body?.dataset?.workflow === 'studio') return;
   phosToast(`${name} from your draft is no longer on disk — pick the ${what} again.`, { kind: 'warning' });
 }
 function saveDraftNow() {
@@ -12797,7 +12922,8 @@ function restoreDraftOnBoot() {
     if (typeof _syncSeedLockChip === 'function') { try { _syncSeedLockChip(); } catch (e) {} }
     if (typeof updateCustomizeSummary === 'function') { try { updateCustomizeSummary(); } catch (e) {} }
     if (typeof updateDerived === 'function') { try { updateDerived(); } catch (e) {} }
-    phosToast(T('queue.restored_your_draft_prompt_and', 'Restored your draft prompt and settings from last time.'), { kind: 'success', duration: 5000 });
+    // It is about the Video tab: over the Images tab it lies on the controls of a stage.
+    if (document.body.dataset.workflow !== 'studio') phosToast(T('queue.restored_your_draft_prompt_and', 'Restored your draft prompt and settings from last time.'), { kind: 'success', duration: 5000 });
   } catch (e) { /* a half-applied restore is still better than a thrown boot */ }
 }
 function clearDraftForm() {
@@ -12865,7 +12991,7 @@ Object.assign(globalThis, {
   audioUseTargets, audioUseApply, useAudioAsSoundtrack, openAudioUseMenu, closeAudioUseMenu,
   animateActive, editPhotoActive, hide, unhide, openOutputsFolder, hideActive, deleteActive, restoreDeleted,
   useAsExtendSource, useAsAddSoundSource, addSoundOffer, addSoundFromCard, syncPlayerSoundOffer, useAsUpscaleSource, useAsUpscaleSourcePath, setUpscalePreset,
-  faceFixClip, faceFixActive, isUpscaledPath, loadParams, _flashActionDone, closeOutputInfoModal,
+  faceFixClip, faceFixActive, isUpscaledPath, h3FaceClip, h3FaceActive, loadParams, _flashActionDone, closeOutputInfoModal,
   queueSharpExport, sharpExportActive, queueVerticalExport, verticalExportActive, verticalHintDismiss, useLastFramePath, useLastFrameActive,
   revealClipInFinder, revealActive, shareClip, shareActive, openClipInEditor, openActiveInEditor, kebabToggle,
   reorderQueuedJob, editQueuedJob, cancelEditingQueuedJob, updateQueuedJob, fmtEtaCompact,
@@ -13077,12 +13203,12 @@ function proHintRow(j, tag) {
   const lane = String(h.lane || '').trim();
   const utmContent = lane ? ('pro-hint-' + lane.replace(/_/g, '-')) : 'pro-hint';
   const door = lane ? ('pro_hint.' + lane) : 'pro_hint';
-  const plan = 'monthly';
+  // No plan here (owner, 31 Dec 2026): the pricing page opens on its own Yearly and Founding cards; ?plan=monthly would flip it.
   const href = typeof sitePricingUrl === 'function'
-    ? sitePricingUrl({ kind: 'buy', plan, campaign: 'get-pro', content: utmContent, door })
+    ? sitePricingUrl({ kind: 'buy', campaign: 'get-pro', content: utmContent, door })
     : (typeof siteLink === 'function'
-      ? siteLink('/pricing/?plan=monthly#plans', 'get-pro', utmContent, null, door)
-      : '/pricing/?plan=monthly#plans');
+      ? siteLink('/pricing/#plans', 'get-pro', utmContent, null, door)
+      : '/pricing/#plans');
   const laneAttr = lane ? ` data-pro-lane="${escapeHtml(lane)}"` : '';
   const freeSec = Number(h.free_sec != null ? h.free_sec : (j.elapsed_sec || 0));
   const proSec = Number(h.pro_sec || 0);
@@ -13114,7 +13240,7 @@ function proHintRow(j, tag) {
     bodyHtml = `<div class="pro-hint-body"><div class="pro-hint-head">${escapeHtml(h.text)}</div>${subHtml}</div>`;
   }
   return `<${elTag} class="${cls}" data-pro-hint="${escapeHtml(j.id)}"${laneAttr}><span class="pro-tag is-lead">Pro</span>${bodyHtml}`
-    + `<a class="pro-hint-see" href="${escapeHtml(href)}" data-plan="${plan}" data-utm-campaign="get-pro" data-utm-content="${escapeHtml(utmContent)}" data-pro-where="pro_hint" data-pro-door="${escapeHtml(door)}"${laneAttr} target="_blank" rel="noopener" onclick='proHintSee(${id})'>${T('queue.see_pro', 'See Pro')}</a>`
+    + `<a class="pro-hint-see" href="${escapeHtml(href)}" data-utm-campaign="get-pro" data-utm-content="${escapeHtml(utmContent)}" data-pro-where="pro_hint" data-pro-door="${escapeHtml(door)}"${laneAttr} target="_blank" rel="noopener" onclick='proHintSee(${id})'>${T('queue.see_pro', 'See Pro')}</a>`
     + `<button type="button" class="pro-hint-x" aria-label="${TA('queue.hide_this', 'Hide this')}" title="${TA('queue.hide_this', 'Hide this')}" onclick='proHintDismiss(${id})'>×</button></${elTag}>`;
 }
 

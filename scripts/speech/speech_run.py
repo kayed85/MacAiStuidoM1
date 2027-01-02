@@ -117,9 +117,54 @@ def write_wav(path: Path, audio) -> None:
         w.writeframes(pcm.tobytes())
 
 
+def resolve_ffmpeg() -> str | None:
+    override = os.environ.get("LTX_FFMPEG")
+    if override and shutil.which(override):
+        return override
+    return (shutil.which("ffmpeg") or shutil.which("/opt/homebrew/bin/ffmpeg")
+            or shutil.which("/usr/local/bin/ffmpeg"))
+
+
+def ensure_tokenizer(model_dir: Path) -> None:
+    # Both Qwen packs pin the same tokenizer. Publish a complete file even
+    # across volumes, where hard-linking the sibling is impossible.
+    target = model_dir / "speech_tokenizer" / "model.safetensors"
+    sibling = "base" if model_dir.name == "customvoice" else "customvoice"
+    source = model_dir.parent / sibling / target.parent.name / target.name
+    try:
+        if target.is_file() and target.stat().st_size:
+            return
+        if source.is_file() and source.stat().st_size:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                staged = Path(tmp) / target.name
+                try:
+                    os.link(source, staged)
+                except OSError:
+                    shutil.copy2(source, staged)
+                os.replace(staged, target)
+            return
+    except OSError:
+        pass
+    fail(RC_INPUT, "The speech tokenizer is missing or unreadable. Repair it in Audio → Speech with Install Speech.")
+
+
+def skip_appledouble(mx) -> None:
+    """On an external drive macOS keeps a ._name companion beside each file. mlx-audio reads the speech
+    tokenizer with Path.glob("*.safetensors"), which picks that up: "Speech tokenizer not loaded"."""
+    real = mx.load
+
+    def load(file, *args, **kwargs):
+        if isinstance(file, (str, os.PathLike)) and os.path.basename(os.fspath(file)).startswith("._"):
+            return {}
+        return real(file, *args, **kwargs)
+
+    mx.load = load
+
+
 def change_speed(src: Path, dst: Path, speed: float) -> None:
     """Pitch-preserving tempo change. atempo takes 0.5–2.0 per stage."""
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = resolve_ffmpeg()
     if not ffmpeg:
         fail(1, "Speed needs ffmpeg and none was found on PATH. Set Speed to 1.0, or restart Phosphene from Pinokio.")
     r = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(src), "-filter:a", f"atempo={speed:.3f}",
@@ -134,7 +179,7 @@ def prepare_reference(src: str, work: Path, max_s: int = 20) -> str:
     mlx-audio's own reader handles WAV/MP3/FLAC but not every container a user
     drops (a .mov, an .m4a from a phone), and a long clip only slows the clone
     down. ffmpeg normalises all of them; without ffmpeg the file goes as is."""
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = resolve_ffmpeg()
     if not ffmpeg:
         return src
     out = work / "reference.wav"
@@ -230,6 +275,9 @@ def main(argv: list[str] | None = None) -> int:
     if not (model_dir / "config.json").is_file():
         fail(1, f"The speech model is not installed at {model_dir}. Open Audio → Speech and install it.")
 
+    if not is_chatterbox:
+        ensure_tokenizer(model_dir)
+
     work = Path(tempfile.mkdtemp(prefix="phos-speech-run-"))
     # With the clip's words the model continues the recording, so the clip must
     # not be cut mid-sentence (30 s ceiling); without them 20 s is plenty.
@@ -243,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("PHOSPHENE_SPEECH_DEVICE") == "cpu":   # debugging only: very slow
         mx.set_default_device(mx.cpu)
     mx.set_cache_limit(256 * 2**20)
+    skip_appledouble(mx)
     from mlx_audio.tts.utils import load_model
     if is_chatterbox and (pack / "s3tokenizer" / "model.safetensors").is_file():
         import huggingface_hub

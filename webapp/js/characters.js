@@ -524,12 +524,23 @@ function openLipSyncEntry() {
 // of free Width × Height, and the LTX-only conditioning knob folds away.
 const A2V_ENGINE_KEY = 'phos_a2v_engine';
 const A2V_H3_QUALITY_KEY = 'phos_a2v_h3_quality';
+const A2V_H3_ORIENTATION_KEY = 'phos_a2v_h3_orientation';
 globalThis.A2V_ENGINE = (() => {
   try { return localStorage.getItem(A2V_ENGINE_KEY) === 'h3' ? 'h3' : 'ltx'; } catch (e) { return 'ltx'; }
 })();
 globalThis.A2V_H3_QUALITY = (() => {
   try { return localStorage.getItem(A2V_H3_QUALITY_KEY) || 'high'; } catch (e) { return 'high'; }
 })();
+globalThis.A2V_H3_ORIENTATION = (() => {
+  try { return localStorage.getItem(A2V_H3_ORIENTATION_KEY) === 'portrait' ? 'portrait' : 'landscape'; } catch (e) { return 'landscape'; }
+})();
+
+function setA2vH3Orientation(orient) {
+  A2V_H3_ORIENTATION = (orient === 'portrait') ? 'portrait' : 'landscape';
+  try { localStorage.setItem(A2V_H3_ORIENTATION_KEY, A2V_H3_ORIENTATION); } catch (e) {}
+  renderA2vEngineRow();
+  if (typeof audioStudioDurationChanged === 'function') audioStudioDurationChanged();
+}
 
 function a2vH3Offered() {
   return typeof h3CanServe === 'function' && h3CanServe('a2v');
@@ -595,6 +606,18 @@ function renderA2vEngineRow() {
       const high = usable.find(q => q.key === 'high');
       A2V_H3_QUALITY = (high || usable[Math.min(2, usable.length - 1)]).key;
     }
+    const orient = (typeof A2V_H3_ORIENTATION !== 'undefined' && A2V_H3_ORIENTATION === 'portrait') ? 'portrait' : 'landscape';
+    document.querySelectorAll('#a2vH3OrientationGroup [data-a2v-h3-orientation]').forEach(b => {
+      const on = b.dataset.a2vH3Orientation === orient;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const _swapCanvas = (c) => {
+      const s = String(c || '');
+      if (orient !== 'portrait') return s;
+      const m = s.match(/^(\d+)([×x])(\d+)$/);
+      return m ? `${m[3]}${m[2]}${m[1]}` : s;
+    };
     const addonTip = T('a2v.h3_draft_addon_needed', 'Get this draft add-on first: Video, Hailuo H3, Quality.');
     qg.innerHTML = qs.map(q => {
       const off = _a2vH3NeedsAddon(q);
@@ -602,7 +625,7 @@ function renderA2vEngineRow() {
       return `<button type="button" class="pill-btn${on ? ' active' : ''}" role="radio" aria-checked="${on}"`
         + (off ? ` disabled aria-disabled="true" title="${escapeHtml(addonTip)}"`
                : ` onclick="setA2vH3Quality('${escapeHtml(q.key)}')"`)
-        + `>${escapeHtml(q.label)}<span class="sub">${escapeHtml(q.canvas || '')}</span></button>`;
+        + `>${escapeHtml(q.label)}<span class="sub">${escapeHtml(_swapCanvas(q.canvas))}</span></button>`;
     }).join('');
   }
 }
@@ -814,10 +837,11 @@ function audioStudioDurationFromFile() {
   if (AUDIO_STUDIO.audioDuration != null) {
     const slider = document.getElementById('audioStudioDuration');
     if (slider) {
-      // floor(len + 0.25): a 12.9 s file defaults to 13 s (0.1 s of tail,
-      // under the silent-tail threshold below), a 12.6 s file to 12 s —
-      // never a whole extra second of silence (4.17.0 render check).
-      const target = Math.max(1, Math.min(30, Math.floor(AUDIO_STUDIO.audioDuration + 0.25)));
+      // ceil(len - 0.05): never cut off the last word of a spoken clip
+      // (floor(len + 0.25) used to chop up to 0.749 s off — e.g. 4.7 s -> 4 s).
+      // H3 clamps delivery to the real audio length server-side (0 s tail);
+      // 0.05 s cushion avoids bumping an exact whole-second container (4.04 s -> 4 s).
+      const target = Math.max(1, Math.min(30, Math.ceil(Math.max(0, AUDIO_STUDIO.audioDuration - 0.05))));
       slider.value = String(target);
     }
   }
@@ -1062,8 +1086,11 @@ function audioStudioDurationChanged(val) {
     const el = document.getElementById('audioStudioEstimate');
     const m = a2vH3EstimateMin(sec);
     const cell = (typeof h3CellFor === 'function') ? h3CellFor(A2V_H3_QUALITY, '5s') : null;
+    const port = (typeof A2V_H3_ORIENTATION !== 'undefined' && A2V_H3_ORIENTATION === 'portrait');
+    const cw = cell ? (port ? cell.height : cell.width) : 0;
+    const ch = cell ? (port ? cell.width : cell.height) : 0;
     if (el) el.textContent = cell
-      ? `Hailuo H3 · ${cell.width}×${cell.height}` + (m ? ` · about ${typeof h3FmtEtaMin === 'function' ? h3FmtEtaMin(m) : Math.round(m) + ' min'} on this Mac` : '')
+      ? `Hailuo H3 · ${cw}×${ch}` + (m ? ` · about ${typeof h3FmtEtaMin === 'function' ? h3FmtEtaMin(m) : Math.round(m) + ' min'} on this Mac` : '')
       : 'Hailuo H3';
   } else if (typeof a2vUpdateEstimate === 'function') a2vUpdateEstimate(frames, w, h);
   const warn = document.getElementById('audioStudioDurationWarn');
@@ -1125,9 +1152,12 @@ function audioStudioDurationChanged(val) {
   }
   if (AUDIO_STUDIO.audioDuration != null) {
     const fileLen = AUDIO_STUDIO.audioDuration;
-    // Under a quarter second of tail is the rounding of a whole-second
-    // slider, not a clip that "renders against silence".
-    if (startSec + sec > fileLen + 0.25) {
+    const isH3 = typeof a2vEngineActive === 'function' && a2vEngineActive() === 'h3';
+    // H3 clamps delivery to the file's real length server-side, so a rounded-up
+    // whole-second slider never renders silence. LTX defaults up to
+    // ceil(len - 0.05) so speech is never cut off (up to ~0.95 s tail), so
+    // only warn once the slider goes past that whole-second rounding cushion.
+    if (!isH3 && startSec + sec > fileLen + 1.0) {
       const silentTail = (startSec + sec - fileLen).toFixed(1);
       warn.style.display = '';
       warn.innerHTML = 'The last <b>' + silentTail + ' s</b> of this clip render '
@@ -1400,6 +1430,9 @@ function a2vLoadParams(p) {
     if (p.h3_quality) {
       A2V_H3_QUALITY = String(p.h3_quality);
       try { localStorage.setItem(A2V_H3_QUALITY_KEY, A2V_H3_QUALITY); } catch (e) {}
+    }
+    if (p.h3_orientation && typeof setA2vH3Orientation === 'function') {
+      setA2vH3Orientation(p.h3_orientation === 'portrait' ? 'portrait' : 'landscape');
     }
     if (typeof setA2vEngine === 'function') setA2vEngine('h3');
     const f24 = parseInt(p.h3_a2v_frames || p.frames, 10);
@@ -1783,6 +1816,7 @@ async function audioStudioGenerate(opts) {
       // seconds asked for (24 fps, H3's own clock — not LTX's 8k+1 grid).
       fd.set('engine', 'h3');
       fd.set('h3_quality', A2V_H3_QUALITY);
+      fd.set('h3_orientation', (typeof A2V_H3_ORIENTATION !== 'undefined' && A2V_H3_ORIENTATION === 'portrait') ? 'portrait' : 'landscape');
       fd.set('h3_length', '5s');
       if (_h3TrimConfirmed) fd.set('h3_audio_trim_confirmed', '1');
     }
@@ -5167,12 +5201,13 @@ function voicesLabel(v) {
 function voicesPickList() {
   const library = (voicesData.voices || []).map(v => ({id: v.id, ready: v.training === 'ready',
     label: v.training === 'ready' ? voicesLabel(v) : `${voicesLabel(v)} · ${T('voices.still_training', 'still training')}`}));
-  const characters = (voicesData.character_voices || []).map(v => ({id: v.id, ready: true, label: voicesLabel(v)}));
+  const characters = (voicesData.character_voices || []).map(v => ({id: v.id, ready: true, label: voicesLabel(v), noClip: !v.has_sample}));
   return [...library, ...characters];
 }
-function voicesOptions(selected = 'inherit', inherit = true) {
+function voicesOptions(selected = 'inherit', inherit = true, includeCharacterVoices = false) {
   const options = inherit ? `<option value="inherit">${T('voices.dynamic_from_character', 'From the character')}</option>` : '';
-  const list = inherit ? voicesPickList() : (voicesData.voices || []).map(v => ({id: v.id, label: voicesLabel(v), ready: true}));
+  // A new character takes a copy of the voice's clip: a trained voice whose clip is gone cannot be lent (saving refuses it).
+  const list = inherit ? voicesPickList() : includeCharacterVoices ? voicesPickList().filter(v => !v.noClip) : (voicesData.voices || []).map(v => ({id: v.id, label: voicesLabel(v), ready: true}));
   return options + `<option value="${inherit ? 'default' : ''}"${selected === '' || selected === 'default' ? ' selected' : ''}>${inherit ? T('voices.model_voice', 'The model’s own voice') : T('voices.none', 'No saved voice')}</option>` + list.map(v =>
     `<option value="${charactersEscapeAttr(v.id)}"${v.id === selected ? ' selected' : ''}>${charactersEscapeHtml(v.label)}</option>`).join('');
 }
@@ -5400,6 +5435,9 @@ async function voicesUpload() {
   finally { button.disabled = false; }
 }
 
+// The saved voice this character speaks with, or '' when none is assigned.
+function voicesAssigned(characterId) { return (voicesData.assignments || {})[characterId] || ''; }
+
 function voicesCharacterField(characterId) {
   const selected = voicesData.assignments[characterId] || '';
   return `<label class="cm-voice-field">${T('voices.dynamic_voice', 'Voice')}<select data-voice-character="${charactersEscapeAttr(characterId)}" onchange="voicesAssign(this)">${voicesOptions(selected, false)}</select></label>`;
@@ -5429,7 +5467,7 @@ async function voicesRemove(id, button) {
   } catch (e) { message.textContent = e.message; button.disabled = false; }
 }
 
-Object.assign(globalThis, {voicesInit, voicesOpen, voicesClose, voicesRecord, voicesUpload, voicesRefresh, voicesCharacterField, voicesAssign, voicesPickList, voicesRemove});
+Object.assign(globalThis, {voicesInit, voicesOpen, voicesClose, voicesRecord, voicesUpload, voicesRefresh, voicesCharacterField, voicesAssign, voicesAssigned, voicesPickList, voicesRemove});
 
 async function voicesTrain(id) {
   const message = document.getElementById('voiceMessage');
@@ -5492,6 +5530,7 @@ function voicesJobLabel(mode) {
   if (mode === 'voice_train') return T('voices.training_job', 'Training voice');
   if (mode === 'revoice_detect') return T('voices.revoice_find_job', 'Re-voice · finding the lines');
   if (mode === 'revoice') return T('voices.revoice_job', 'Re-voice');
+  if (mode === 'grade_export') return T('grade.job', 'Grade export');
   return '';
 }
 Object.assign(globalThis, {voicesJobLabel});
@@ -5753,7 +5792,7 @@ async function newCharacterOpen() {
   document.getElementById('newCharacterMessage').textContent = '';
   try {
     await voicesRefresh();
-    document.getElementById('newCharacterVoice').innerHTML = voicesOptions('', false);
+    document.getElementById('newCharacterVoice').innerHTML = voicesOptions('', false, true);
   } catch (e) { document.getElementById('newCharacterMessage').textContent = e.message; }
   document.getElementById('newCharacterName').focus();
 }
@@ -5781,7 +5820,7 @@ async function newCharacterSave() {
       // If saving pictures fails, retry uses this saved voice without
       // importing the same clip and scheduling training a second time.
       await voicesRefresh();
-      document.getElementById('newCharacterVoice').innerHTML = voicesOptions(voice, false);
+      document.getElementById('newCharacterVoice').innerHTML = voicesOptions(voice, false, true);
       document.getElementById('newCharacterClip').value = '';
     }
     const body = new FormData(); body.append('name', name); body.append('voice_id', voice);
@@ -5840,4 +5879,4 @@ function characterSyncReferences() {
   _h3RefsUpdate();
   if (typeof voicesSyncRenderField === "function") voicesSyncRenderField();
 }
-Object.assign(globalThis, {characterSyncReferences});
+Object.assign(globalThis, {characterSyncReferences, setA2vH3Orientation});
