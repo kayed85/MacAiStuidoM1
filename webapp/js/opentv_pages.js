@@ -813,7 +813,94 @@ async function otvRunAiEdit(dest, btn) {
   }
 }
 
+// ==================== FREE FFMPEG COLOR GRADE & LUT ====================
+let _fgPreset = 'teal_orange';
+let _fgCubeB64 = '';
+
+async function freeGradeOpen() {
+  const modal = document.getElementById('freeGradeModal');
+  const sel = document.getElementById('freeGradeVideoSel');
+  const resBox = document.getElementById('freeGradeResult');
+  if (!modal || !sel) return;
+  if (resBox) { resBox.hidden = true; resBox.innerHTML = ''; }
+  sel.innerHTML = '<option value="">جاري جلب الفيديوهات...</option>';
+  modal.hidden = false;
+  try {
+    const r = await (await fetch('/editor/free-grade-videos')).json();
+    const vids = (r && r.videos) || [];
+    if (!vids.length) {
+      sel.innerHTML = '<option value="">لا توجد مقاطع mp4 في المخرجات بعد</option>';
+    } else {
+      sel.innerHTML = vids.map(v => `<option value="${_esc(v.path)}">${_esc(v.name)}</option>`).join('');
+    }
+  } catch (e) {
+    sel.innerHTML = '<option value="">تعذر تحميل القائمة</option>';
+  }
+}
+
+function freeGradeClose() {
+  const modal = document.getElementById('freeGradeModal');
+  if (modal) modal.hidden = true;
+}
+
+function freeGradePick(preset) {
+  _fgPreset = preset;
+  document.querySelectorAll('#freeGradePresets .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.fg === preset);
+  });
+}
+
+function freeGradeCubePicked(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    _fgCubeB64 = String(reader.result || '');
+    freeGradePick('cube');
+    const nm = document.getElementById('freeGradeCubeName');
+    if (nm) nm.textContent = `ملف LUT المرفق: ${file.name}`;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function freeGradeApply(btn) {
+  const sel = document.getElementById('freeGradeVideoSel');
+  const vpath = sel ? sel.value : '';
+  if (!vpath) {
+    if (typeof phosToast === 'function') phosToast('اختر فيديو أولاً.', { kind: 'danger' });
+    return;
+  }
+  if (_fgPreset === 'cube' && !_fgCubeB64) {
+    if (typeof phosToast === 'function') phosToast('ارفع ملف .cube LUT أولاً.', { kind: 'danger' });
+    return;
+  }
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'جاري التلوين...'; }
+  try {
+    const r = await (await fetch('/editor/free-grade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_path: vpath, preset: _fgPreset, cube_b64: _fgCubeB64 }),
+    })).json();
+    if (!r || !r.ok) {
+      if (typeof phosToast === 'function') phosToast((r && r.error) || 'فشل التلوين.', { kind: 'danger' });
+      return;
+    }
+    const resBox = document.getElementById('freeGradeResult');
+    if (resBox) {
+      resBox.hidden = false;
+      resBox.innerHTML = `<div style="font-size:12px;margin-bottom:4px">تم الحفظ في المخرجات: <b>${_esc(r.name)}</b></div><video src="${_esc(r.url)}" controls autoplay loop playsinline style="width:100%;max-height:240px;border-radius:8px;background:#000"></video>`;
+    }
+    if (typeof phosToast === 'function') phosToast(`تم التلوين وحفظ ${r.name} 🎨`);
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
 Object.assign(globalThis, {
+  freeGradeOpen, freeGradeClose, freeGradePick, freeGradeCubePicked, freeGradeApply,
   templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
   otvUploadRef, otvClearRef, otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,

@@ -654,6 +654,93 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
     h._json({"ok": True, "shots": out_shots})
 
 
+# ====== Free Local FFmpeg Color Grade & .cube LUT Studio =============
+_FREE_GRADE_FILTERS = {
+    "clean_natural": "eq=contrast=1.06:saturation=0.95:gamma=0.98,unsharp=3:3:0.35",
+    "teal_orange": "colorbalance=rs=-0.06:gs=-0.01:bs=0.08:rm=0.05:gm=0.01:bm=-0.05:rh=0.08:gh=0.02:bh=-0.08,eq=contrast=1.08:saturation=1.12",
+    "golden_hour": "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rm=0.09:gm=0.03:bm=-0.08:rh=0.10:gh=0.04:bh=-0.10,eq=contrast=1.05:saturation=1.10:brightness=0.02",
+    "cool_night": "colorbalance=rs=-0.08:gs=-0.01:bs=0.10:rm=-0.06:gm=0.0:bm=0.08:rh=-0.04:gh=0.01:bh=0.06,eq=contrast=1.10:saturation=0.92",
+    "vintage_35mm": "curves=r='0/0.04 0.5/0.52 1/0.94':g='0/0.03 0.5/0.50 1/0.92':b='0/0.06 0.5/0.48 1/0.88',eq=saturation=0.90:contrast=1.04,noise=alls=7:allf=t+u",
+    "noir": "hue=s=0,eq=contrast=1.22:brightness=-0.02,unsharp=3:3:0.4",
+}
+
+
+@get("/editor/free-grade-videos")
+def get_editor_free_grade_videos(h, parsed) -> None:
+    videos = []
+    try:
+        files = sorted(P.OUTPUT.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in files[:40]:
+            videos.append({"name": p.name, "path": str(p)})
+    except Exception:
+        pass
+    h._json({"ok": True, "videos": videos})
+
+
+@post("/editor/free-grade")
+def post_editor_free_grade(h, path, qs, ctype) -> None:
+    """Apply a cinematic FFmpeg color preset or uploaded .cube LUT to any output video."""
+    import base64, json, shutil, subprocess, uuid
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, _form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    vpath = P.Path(str(payload.get("video_path") or "").strip())
+    if not vpath.is_file():
+        h._json({"ok": False, "error": "اختر ملف فيديو صالحاً أولاً."}, 400)
+        return
+    preset = str(payload.get("preset") or "teal_orange").strip().lower()
+    cube_b64 = str(payload.get("cube_b64") or "").strip()
+
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    if not P.Path(ffmpeg).is_file():
+        h._json({"ok": False, "error": "لم يتم العثور على ffmpeg على الجهاز."}, 500)
+        return
+
+    tmp_cube = None
+    try:
+        if preset == "cube" and cube_b64:
+            if "," in cube_b64 and cube_b64.startswith("data:"):
+                cube_b64 = cube_b64.split(",", 1)[1]
+            raw_cube = base64.b64decode(cube_b64)
+            tmp_dir = P.STATE_DIR / "tmp_luts"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            tmp_cube = tmp_dir / f"lut_{uuid.uuid4().hex[:8]}.cube"
+            tmp_cube.write_bytes(raw_cube)
+            safe_cube = str(tmp_cube).replace("'", "\\'")
+            vf = f"lut3d=file='{safe_cube}'"
+        else:
+            vf = _FREE_GRADE_FILTERS.get(preset)
+            if not vf:
+                h._json({"ok": False, "error": f"فلتر غير معروف: {preset}"}, 400)
+                return
+
+        out_name = f"{vpath.stem}_grade_{preset}_{uuid.uuid4().hex[:4]}.mp4"
+        out_path = P.OUTPUT / out_name
+        cmd = [
+            ffmpeg, "-y", "-i", str(vpath),
+            "-vf", vf,
+            "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-c:a", "copy", "-movflags", "+faststart",
+            str(out_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if res.returncode != 0 or not out_path.is_file():
+            h._json({"ok": False, "error": (res.stderr or "فشل التلوين عبر ffmpeg")[-300:]}, 500)
+            return
+        h._json({"ok": True, "path": str(out_path), "name": out_name, "url": f"/output/{out_name}"})
+    finally:
+        if tmp_cube and tmp_cube.is_file():
+            try:
+                tmp_cube.unlink()
+            except OSError:
+                pass
+
+
 @post("/storyboard/opentv-create")
 def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     _rb = h._read_form_body()

@@ -7336,6 +7336,7 @@ The last line" data-i18n-placeholder="musicLyricsRaw.placeholder.verse_write_the
         <button type="button" class="ghost-btn" id="sbeSaveBtn" onclick="sbeSaveNow()"
                 data-shortcut="editor.save"
                 title="Save the draft. Save is the only thing that writes it — between saves your edits are kept as a backup you can restore from Drafts." data-i18n-title="sbeSaveBtn.title.save_the_draft_save" data-i18n="sbeSaveBtn.save">Save</button>
+        <button type="button" class="ghost-btn" id="sbeFreeGradeBtn" onclick="freeGradeOpen()" title="فلاتر ألوان سينمائية و.cube LUT مجانية عبر ffmpeg">🎨 تلوين / LUT</button>
         <!-- RENDER CAME UP, NOT OUT. It was the far corner of a sticky bar at
              the bottom of the column, 54px of chrome under the timeline to
              hold two buttons; it is the one thing this screen is FOR, so it is
@@ -9877,6 +9878,33 @@ const BOOT = __BOOTSTRAP__;</script>
   <p data-i18n="captions.review">Check the lines before exporting. Unconfirmed lines stay out of exports. Save the cut to keep your caption edits.</p>
   <div id="sbeCaptionRows"></div>
 </dialog>
+
+<div class="otv-media-modal" id="freeGradeModal" hidden onclick="if(event.target===this)freeGradeClose()">
+  <div class="otv-media-modal-box" style="width:min(92vw,640px)">
+    <div class="otv-media-modal-head">
+      <span>🎨 تلوين سينمائي مجاني &amp; .cube LUT (FFmpeg)</span>
+      <button type="button" class="ghost-btn" onclick="freeGradeClose()">إغلاق ×</button>
+    </div>
+    <label style="font-size:12px;opacity:.85">اختر الفيديو المراد تلوينه:</label>
+    <select id="freeGradeVideoSel" class="sb-input"></select>
+    <label style="font-size:12px;opacity:.85;margin-top:4px">اختر الفلتر السينمائي:</label>
+    <div class="pill-group" id="freeGradePresets" style="display:flex;flex-wrap:wrap;gap:6px">
+      <button type="button" class="pill-btn active" data-fg="teal_orange" onclick="freeGradePick('teal_orange')">Teal &amp; Orange</button>
+      <button type="button" class="pill-btn" data-fg="golden_hour" onclick="freeGradePick('golden_hour')">ساعة ذهبية</button>
+      <button type="button" class="pill-btn" data-fg="cool_night" onclick="freeGradePick('cool_night')">ليلي بارد</button>
+      <button type="button" class="pill-btn" data-fg="vintage_35mm" onclick="freeGradePick('vintage_35mm')">فيلم 35mm</button>
+      <button type="button" class="pill-btn" data-fg="clean_natural" onclick="freeGradePick('clean_natural')">إزالة بهتان AI</button>
+      <button type="button" class="pill-btn" data-fg="noir" onclick="freeGradePick('noir')">أبيض وأسود درامي</button>
+      <button type="button" class="pill-btn" data-fg="cube" onclick="document.getElementById('freeGradeCubeFile').click()">📂 رفع ملف .cube LUT</button>
+    </div>
+    <input type="file" id="freeGradeCubeFile" accept=".cube" hidden onchange="freeGradeCubePicked(this)">
+    <div id="freeGradeCubeName" style="font-size:11.5px;opacity:.75"></div>
+    <div id="freeGradeResult" hidden style="margin-top:6px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+      <button type="button" class="primary-btn" id="freeGradeRunBtn" onclick="freeGradeApply(this)">تطبيق التلوين وحفظ الفيديو 🎨</button>
+    </div>
+  </div>
+</div>
 
 </body>
 </html>
