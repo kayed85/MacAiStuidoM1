@@ -832,7 +832,8 @@ def post_h3ref2va_generate(h, path, qs, ctype) -> None:
             ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
             port = 8299
             proc = subprocess.Popen(
-                [mlx_bin, "--model", str(_h3r2v_model_dir()), "--serve", "--port", str(port)],
+                [mlx_bin, "--model", str(_h3r2v_model_dir()), "--serve", "--port", str(port),
+                 "--skip-mem-preflight", "--timeout", "1800"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             ok_up = False

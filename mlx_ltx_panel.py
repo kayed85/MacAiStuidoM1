@@ -58508,7 +58508,8 @@ def _run_h3_ref2va_job(job: dict) -> None:
     tmp_dir = None
     try:
         proc = subprocess.Popen(
-            [mlx_bin, "--model", str(MODELS_DIR / "hyperflow-h3-ref2va-4bit"), "--serve", "--port", str(port)],
+            [mlx_bin, "--model", str(MODELS_DIR / "hyperflow-h3-ref2va-4bit"),
+             "--serve", "--port", str(port), "--skip-mem-preflight", "--timeout", "1800"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         ok_up = False
