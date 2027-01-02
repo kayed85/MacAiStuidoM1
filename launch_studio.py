@@ -100,7 +100,7 @@ def main() -> None:
             from Foundation import NSProcessInfo
             NSProcessInfo.processInfo().setProcessName_("MacAiStuidoM1")
             app = NSApplication.sharedApplication()
-            icon_path = ROOT / "assets" / "reeldna_app_icon.png"
+            icon_path = ROOT / "assets" / "macai_studio_m1_icon.png"
             if icon_path.is_file():
                 img = NSImage.alloc().initWithContentsOfFile_(str(icon_path))
                 if img:
