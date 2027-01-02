@@ -96,7 +96,7 @@ def main() -> None:
         import webview
 
         webview.create_window(
-            "ReelDNA Studio",
+            "MacAiStuidoM1",
             f"http://127.0.0.1:{port}/",
             width=1440,
             height=920,
