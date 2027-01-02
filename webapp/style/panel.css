@@ -22923,3 +22923,33 @@ body[data-workflow="grade"] .grade-page:not([hidden]) { display: grid; grid-colu
 .gd-wait p { margin: 16px 0 0; max-width: 46ch; color: var(--muted); font-size: 16px; line-height: 1.5; }
 .gd-wait { place-self: center; max-width: 560px; padding: 40px 24px; }
 .gd-wait button { width: auto; margin-top: 22px; }
+
+/* ---- Horizontal category pills & compact card buttons ---- */
+#otvPageCats {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+#otvPageCats .pill-btn,
+.otv-engine-bar select,
+.wf-canvas-foot button,
+.otv-lang-btn {
+  width: auto !important;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.otv-desc-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.otv-lang-btn {
+  padding: 2px 7px;
+  font-size: 10.5px;
+  border-radius: 5px;
+  margin-top: 2px;
+}

@@ -24,6 +24,60 @@ const OTV_META = {
 let _otvPageData = null;
 let _otvPageCat = 'all';
 const _otvPageOpenPreviews = new Set();
+const _otvPageLangEn = new Set();
+
+const _OTV_SKILL_AR = {
+  'opentv-director': 'مخرج ذكي شامل: يحوّل فكرتك إلى خطة مشاهد ولقطات مترابطة جاهزة للتوليد.',
+  'opentv-short-drama': 'إخراج دراما قصيرة عمودية 9:16: خطاف أول 3 ثوانٍ، تصعيد، ومفاجأة نهاية الحلقة.',
+  'opentv-comic-drama': 'إخراج كوميك متحرك (مانجا/أنمي): لوحات فنية متناسقة مع حركة وكلام.',
+  'product-hero-commercial': 'إعلان منتج فاخر: لقطات استوديو، ماكرو للخامات، وإبراز شكل المنتج بدقة.',
+  'commerce-ugc-15s-ad': 'إعلان UGC تسويقي 15 ثانية (9:16): خطاف 3 ثوانٍ ← استعراض المنتج ← إقناع ← CTA.',
+  'character-casting-turnaround': 'تثبيت وتصميم الشخصية: استخراج الشخصيات من النص وتوحيد ملامحها وملابسها.',
+  'cinematic-shot-designer': 'مصمم لقطات سينمائية: يضبط زاوية الكاميرا، العدسة، الإضاءة، وحركة الكاميرا.',
+  'action-choreography-director': 'مخرج مشاهد أكشن وقتال ومطاردات: لقطات متماسكة مكانياً وحركة سريعة واضحة.',
+  'anime-keyframe-motion-director': 'مخرج أنمي وكرتون: تصميم إطارات مفتاحية بأسلوب cel-shaded وحركة سلسة.',
+  'music-mv-beat-storyboard': 'مخرج فيديو كليب إيقاعي: توزيع اللقطات على نبض الأغنية (المقاطع والكورس).',
+  'short-drama-hook-rewriter': 'كاتب خطاف الدراما القصيرة: يعيد كتابة أول 3 ثوانٍ لتجذب المشاهد بقوة.',
+  'storyboard-script-breakdown': 'تفكيك السيناريو إلى جدول لقطات منظم مع ضبط مدة كل لقطة.',
+  'prompt-diagnose-aspect-reframe': 'تشخيص وتحسين البرومبت وإعادة ضبط الكادر بين 9:16 و16:9 و1:1.',
+  'game-pv-trailer-builder': 'بناء تريلر وإعلان ألعاب فيديو: لقطات حماسية وبطاقات عناوين.',
+  'canvas-asset-wiring-auditor': 'مدقق ربط المشاهد والأصول: يفحص تناسق المقاسات والمدد واللقطات.',
+  'opentv-drama-adaptation': 'تحليل قصة أو فيديو مرجعي وتحويله إلى خطة إنتاج دراما قابلة للتعديل.',
+  'opentv-3d-sculta': 'تخطيط مشاهد وأماكن ثلاثية الأبعاد لتثبيت المكان عبر عدة لقطات.',
+  'opentv-cli': 'تشغيل وأتمتة إنتاج الفيديو والمشاريع خطوة بخطوة.',
+};
+
+const _OTV_SURFACE_AR = {
+  'Cinematic': 'مشهد سينمائي',
+  'Marketing': 'إعلان وتسويق',
+  'Data': 'رسوم بيانات متحركة',
+  'Travel': 'سفر وخرائط',
+  'Short Form': 'فيديو قصير سريع',
+  'General': 'مشهد فيديو إبداعي',
+  'Infographic': 'إنفوجرافيك احترافي',
+  'App / Web Design': 'تصميم واجهة تطبيق/موقع',
+  'Game UI': 'واجهة ولقطة لعبة',
+  'Illustration': 'رسم وتوضيح فني',
+  'Profile / Avatar': 'صورة شخصية / أفاتار',
+  'Social Media Post': 'تصميم بوست سوشيال ميديا',
+};
+
+function _otvGetDesc(item, meta) {
+  const showEn = _otvPageLangEn.has(item.id);
+  const enDesc = item.subtitle || meta.ar || '';
+  if (showEn) return { text: enDesc, isEn: true };
+  if (meta.ar) return { text: meta.ar, isEn: false };
+  if (_OTV_SKILL_AR[item.id]) return { text: _OTV_SKILL_AR[item.id], isEn: false };
+  const catAr = _OTV_SURFACE_AR[item._rawCat || ''] || (item._surface === 'image' ? 'قالب تصميم صورة' : 'قالب مشهد فيديو');
+  const asp = item.aspect_ratio || '16:9';
+  return { text: `${catAr} (${asp}): ${item.title || item.id} — اضغط «EN» لعرض الوصف الإنجليزي الأصلي أو «معاينة» لرؤية اللقطات.`, isEn: false };
+}
+
+function otvToggleCardLang(id) {
+  if (_otvPageLangEn.has(id)) _otvPageLangEn.delete(id);
+  else _otvPageLangEn.add(id);
+  otvPageRender();
+}
 
 function _esc(s) {
   return typeof escapeHtml === 'function' ? escapeHtml(s) : String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -59,6 +113,7 @@ function _otvItems() {
     return {
       id: p.id,
       _cat: p.surface === 'image' ? 'image' : 'video',
+      _rawCat: p.category || '',
       _surface: p.surface || 'video',
       title: p.title || p.id,
       subtitle: p.summary || '',
@@ -136,7 +191,8 @@ function otvPageRender() {
   const engLabel = engVal === 'h3' ? 'H3' : (engVal === 'ltx' ? 'LTX-2.5' : 'Auto');
   grid.innerHTML = filtered.map(item => {
     const meta = OTV_META[item.id] || {};
-    const desc = meta.ar || item.subtitle || '';
+    const descObj = _otvGetDesc(item, meta);
+    const desc = descObj.text;
     const aspect = meta.aspect || (item.aspect_ratio === '9:16' ? '9:16 عمودي' : '16:9 أفقي');
     const prompts = (item.prompts || []).filter(p => String(p).trim());
     const shotCount = prompts.length || 4;
@@ -179,7 +235,10 @@ function otvPageRender() {
             <span class="sb-opentv-pill">${isImageTpl ? 'صورة · FLUX 3' : _esc(aspect)}</span>
             <span class="sb-opentv-pill">${isImageTpl ? 'مودل الصور' : `${shotCount} لقطات`}</span>
           </div>
-          <p class="otv-full-card-desc">${_esc(desc)}</p>
+          <div class="otv-desc-row">
+            <p class="otv-full-card-desc" style="margin:0;flex:1">${_esc(desc)}</p>
+            <button type="button" class="ghost-btn otv-lang-btn" onclick="otvToggleCardLang('${_esc(item.id)}')" title="تبديل اللغة">${descObj.isEn ? 'عربي' : 'EN'}</button>
+          </div>
           ${previewHtml}
         </div>
         <div class="sb-opentv-card-actions">
@@ -901,7 +960,7 @@ async function freeGradeApply(btn) {
 
 Object.assign(globalThis, {
   freeGradeOpen, freeGradeClose, freeGradePick, freeGradeCubePicked, freeGradeApply,
-  templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,
+  templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvToggleCardLang, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
   otvUploadRef, otvClearRef, otvOpenAiEdit, otvCloseAiEdit, otvRunAiEdit,
   phosEnhanceEl, wfEnhanceNode, wfAiRewriteAll,
