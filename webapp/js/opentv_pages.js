@@ -779,6 +779,12 @@ function otvOpenAiEdit(id) {
     const defA = String(item.aspect_ratio || ((OTV_META[item.id] || {}).aspect || '')).includes('16:9') ? '16:9' : '9:16';
     aspEl.value = defA;
   }
+  const chEl = document.getElementById('otvAiChar');
+  if (chEl) {
+    const chars = (globalThis._manualCharacters || []);
+    chEl.innerHTML = '<option value="">بدون شخصية مدرّبة (استخدام الصورة أو الوصف)</option>'
+      + chars.map(c => `<option value="${_esc(c.id || c.name)}">${_esc(c.name || c.id)}</option>`).join('');
+  }
   if (modal) modal.hidden = false;
   if (box) box.focus();
 }
@@ -825,6 +831,8 @@ async function otvRunAiEdit(dest, btn) {
       finalShots = r.shots;
     }
     const refPath = _otvAiRefPath;
+    const charEl = document.getElementById('otvAiChar');
+    const chosenChar = (charEl && charEl.value) || '';
     otvCloseAiEdit();
     if (dest === 'storyboard') {
       const wfRes = await (await fetch('/workflows/to-storyboard', {
@@ -836,6 +844,7 @@ async function otvRunAiEdit(dest, btn) {
           engine: eng,
           aspect: chosenAspect,
           ref_image: refPath,
+          character_id: chosenChar,
           nodes: finalShots.map((p, idx) => ({ prompt: p, duration_s: 5, title: `لقطة ${idx + 1}` })),
         }),
       })).json();

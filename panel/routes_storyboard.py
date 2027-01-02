@@ -486,15 +486,19 @@ def post_workflows_to_storyboard(h, path, qs, ctype) -> None:
     ref_image = str(payload.get("ref_image") or "").strip()
     if ref_image and not P.Path(ref_image).is_file():
         ref_image = ""
+    cid = str(payload.get("character_id") or "").strip()
     for i, n in enumerate(nodes, start=1):
         s = {
             "uid": P.storyboard.new_shot_uid(),
             "n": i,
-            "mode": "text",
+            "mode": "character" if (cid and shot_engine == "ltx") else "text",
             "prompt": str(n.get("prompt") or "").strip(),
             "duration_s": int(n.get("duration_s") or 5),
             "engine": shot_engine,
         }
+        if cid and shot_engine == "ltx":
+            s["character_id"] = cid
+            s["trigger"] = cid
         if ref_image:
             s["still"] = ref_image
             s["still_source"] = "user"
@@ -624,27 +628,35 @@ def post_prompt_rewrite_shots(h, path, qs, ctype) -> None:
                     f"Shot 4 (Hero Reveal · 12-15s · LTX): {asp_hint}. Confident front-facing close-up toward camera, holding the product clearly in foreground with warm rim light to deliver the final line. {base}",
                 ]
         else:
-            for idx, s in enumerate(shots[:8]):
-                combined = (
-                    f"Apply this modification: {instruction}. "
-                    f"Keep the exact same character, product, and outfit, but use a distinct camera angle for this shot. "
-                    f"Output one concise English prompt.\nShot {idx + 1}: {s}"
-                )
-                res = P.HELPER.run({
-                    "action": "enhance_prompt",
-                    "id": f"rw-{int(P.time.time() * 1000)}-{idx}",
-                    "params": {
-                        "prompt": combined,
-                        "mode": mode,
-                        "seed": 10 + idx,
-                        "aspect": str(payload.get("aspect") or ""),
-                        "preserve_tokens": [],
-                        "translate": True,
-                        "lora_notes": [],
-                    },
-                }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
-                enh = (res.get("enhanced") or "").strip() if isinstance(res, dict) else ""
-                out_shots.append(enh or s)
+            res = P.HELPER.run({
+                "action": "enhance_prompt",
+                "id": f"rw-{int(P.time.time() * 1000)}-base",
+                "params": {
+                    "prompt": instruction,
+                    "mode": mode,
+                    "seed": 10,
+                    "aspect": str(payload.get("aspect") or ""),
+                    "preserve_tokens": [],
+                    "translate": True,
+                    "lora_notes": [],
+                },
+            }, timeout=P.PROMPT_ENHANCE_TIMEOUT)
+            base = ((res.get("enhanced") or "").strip() if isinstance(res, dict) else "") or instruction
+            req_aspect = str(payload.get("aspect") or "9:16").strip()
+            asp_hint = "Vertical 9:16 framing" if req_aspect == "9:16" else ("Square 1:1 framing" if req_aspect == "1:1" else "Widescreen 16:9 framing")
+            if len(shots) <= 1:
+                out_shots = [f"{asp_hint}. {base}"]
+            else:
+                beat_roles = [
+                    "Opening establishing angle",
+                    "Close-up detail angle",
+                    "Dynamic tracking / side angle",
+                    "Hero closing reveal angle",
+                ]
+                out_shots = [
+                    f"Shot {idx + 1} ({beat_roles[idx % len(beat_roles)]}): {asp_hint}. {base}"
+                    for idx in range(len(shots[:8]))
+                ]
     except Exception as exc:
         h._json({"ok": False, "error": str(exc)}, 500)
         return

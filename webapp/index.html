@@ -509,6 +509,12 @@
             <option value="1:1">مربع 1:1</option>
           </select>
         </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <label for="otvAiChar" style="font-size:12px;opacity:.8">الشخصية الثابتة (اختياري لـ LTX):</label>
+          <select id="otvAiChar" class="sb-input" style="flex:1;min-width:160px">
+            <option value="">بدون شخصية مدرّبة (استخدام الصورة أو الوصف)</option>
+          </select>
+        </div>
         <textarea id="otvAiInstruct" class="composer-prompt" rows="3" placeholder="مثلاً: ضع هذا المنتج في يد فتاة داخل مقهى فخم بإضاءة دافئة..."></textarea>
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button type="button" class="ghost-btn" id="otvAiToWfBtn" onclick="otvRunAiEdit('workflow', this)">تعديل وفتح في Workflows ✨</button>
