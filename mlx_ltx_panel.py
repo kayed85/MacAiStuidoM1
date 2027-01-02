@@ -15136,6 +15136,14 @@ def h3_cell_gate(cell: dict, mode: str = "t2v") -> tuple[bool, str]:
     Returns (ok, reason) so the UI can grey a chip with a sentence and make_job
     can fall back with the same sentence in the log — one predicate, two
     consumers, no drift."""
+    if _h3_ref2va_active():
+        if cell.get("pro_draft") or cell.get("fast_hd"):
+            return (False, "HyperFlow H3 Ref2VA uses its built-in 6-step Flash pass.")
+        if int(cell.get("frames") or 0) > 130 or int(cell.get("chain_windows") or 1) > 1:
+            return (False, "HyperFlow H3 Ref2VA supports up to 5 s clips (121 frames).")
+        if cell.get("quality") in ("native", "high_720p"):
+            return (False, "HyperFlow H3 Ref2VA renders at 480p/512p on 16 GB Macs.")
+        return (True, "")
     if cell.get("pro_draft"):
         ok, reason, _code = h3_drafts_gate(cell, mode)
         if not ok:
@@ -18478,9 +18486,26 @@ def h3_paths() -> dict:
             "repairable": bool(missing), "pack": small.get("kind", "small")}
 
 
+def _h3_ref2va_ready() -> bool:
+    """True when HyperFlow-H3-Flash-REF2VA-4bit and mlx-serve are installed."""
+    mdir = MODELS_DIR / "hyperflow-h3-ref2va-4bit"
+    if not mdir.is_dir():
+        return False
+    if not (shutil.which("mlx-serve") or Path("/opt/homebrew/bin/mlx-serve").is_file()):
+        return False
+    if list(mdir.rglob("*.incomplete")):
+        return False
+    return len(list(mdir.glob("*.safetensors"))) >= 2
+
+
+def _h3_ref2va_active() -> bool:
+    """True when legacy Hailuo H3 weights are absent and HyperFlow H3 Ref2VA replaces them."""
+    return bool(h3_paths()["missing"]) and _h3_ref2va_ready()
+
+
 def h3_available() -> bool:
-    """True when the runner, its venv and all three weight components exist."""
-    return not h3_paths()["missing"]
+    """True when the runner, its venv and all three weight components exist (or H3 Ref2VA is ready)."""
+    return (not h3_paths()["missing"]) or _h3_ref2va_ready()
 
 
 def _h3_q8_shards_complete(d: Path) -> bool:
@@ -19332,6 +19357,8 @@ def h3_capable() -> bool:
     """
     if os.environ.get("LTX_H3_FORCE_CAPABLE", "").strip() in ("1", "true", "yes"):
         return True
+    if _h3_ref2va_ready():
+        return True
     if SYSTEM_RAM_GB >= H3_MIN_RAM_GB:
         return True
     if _h3_small_capable():
@@ -19493,6 +19520,9 @@ def h3_ram_verdict() -> dict:
     a promise at every length. See docs/H3_ENGINE.md.
     """
     q8_floor = h3_q8_floor_gb()
+    if _h3_ref2va_active():
+        return {"lane": "q8", "blocked": False, "needs_q8_dit": False,
+                "floor_gb": 16, "message": ""}
     # 5.0.9: on the Mac app with no runner yet, the runner the in-app download installs
     # is the pinned one, which streams from disk (--low-memory): its floor is the one to
     # state. A runner that IS here keeps its own answer (an old one without the flag
@@ -20490,6 +20520,18 @@ def h3_refs_status(base_available=True) -> dict:
     THE TIER IS ONE SWITCH: `locked` (Free sees the familiar switch greyed with one line) is
     `not active` here, and the recipe comes from h3_refs_spec(). Moving References to Free is
     that gate plus the recipe moving into public code (docs/STATE.md, "References to Free")."""
+    if _h3_ref2va_active():
+        return {
+            "pro": True, "pro_active": True, "offered": True,
+            "locked": False, "blocker": None, "plan": None,
+            "available": True, "files_ok": True,
+            "installing": False, "step": "", "mb": 0, "total_mb": 0,
+            "error": None, "reason": "ok", "missing": [],
+            "gb": 30.3, "download_gb": 30.3,
+            "max_pictures": 3, "forwards": 6,
+            "modes": list(h3_refs.MODES), "name": "HyperFlow H3 Ref2VA",
+            "credit": "HyperFlow", "license": "Apache-2.0",
+        }
     active = bool(pro_status().get("active"))
     spec = h3_refs_spec() if active else None
     paths = h3_refs_paths(spec) if spec else {"files_ok": False, "missing": []}
@@ -20541,6 +20583,8 @@ def h3_refs_refusal(params: dict | None) -> dict | None:
     if str(p.get("engine") or "ltx").strip().lower() != "h3":
         return None
     if not p.get("h3_refs") or str(p.get("mode") or "t2v").strip().lower() not in h3_refs.MODES:
+        return None
+    if _h3_ref2va_active():
         return None
     spec = h3_refs_spec()
     if not spec:
@@ -26580,6 +26624,8 @@ H3_MODE_LABELS = {"keyframe": "keyframes", "extend": "Extend",
 def h3_mode_supported(mode: str) -> bool:
     """Can the INSTALLED runner serve this H3 mode? Text/Image always (their
     flags are older than every gate here); the rest per H3_MODE_CAPABILITY."""
+    if _h3_ref2va_active():
+        return str(mode or "t2v") in ("t2v", "i2v", "character", "keyframes")
     cap = H3_MODE_CAPABILITY.get(str(mode or ""))
     if cap is None:
         return True
@@ -27304,14 +27350,15 @@ def h3_status() -> dict:
     if _cached is not None and _cached_sw == _cache_key and time.time() - _ts < 3.0:
         return _cached
     paths = h3_paths()
+    _ref2va_active = bool(paths["missing"]) and _h3_ref2va_ready()
     verdict = h3_ram_verdict()
-    needs_q8_dit = bool(verdict["needs_q8_dit"])
+    needs_q8_dit = False if _ref2va_active else bool(verdict["needs_q8_dit"])
     # `capable` is the switcher's own gate: not-capable is not rendered at all,
     # so a Mac that is one local build away from running H3 must NOT be
     # not-capable — that is how a 48 GB owner never learns the engine exists.
     # It is capable-and-not-available, which is the state the chrome already
     # knows how to draw: a dashed segment whose click opens the install card.
-    capable = h3_capable() or needs_q8_dit
+    capable = h3_capable() or needs_q8_dit or _ref2va_active
     # 5.0.9: the Mac app downloads H3 itself (h3_app_install_*), so a Mac that can run
     # the runner this Studio installs is capable-and-not-available: the dashed segment
     # whose click opens the download card.
@@ -27322,7 +27369,7 @@ def h3_status() -> dict:
     # installed H3 before the Q8 build step existed would be offered a ready
     # engine that the server then refuses. The weights ARE on disk, so this is
     # `repairable` — a named 5-minute step, not a 75 GB download.
-    available = (not paths["missing"]) and not needs_q8_dit
+    available = ((not paths["missing"]) or _ref2va_active) and not needs_q8_dit
     result = {
         "capable": capable,
         "available": available,
@@ -27337,21 +27384,21 @@ def h3_status() -> dict:
         # The LOWEST floor that exists, for the "needs N GB" chrome. It said
         # 64 while the product's own floors were 60 and 46.
         "ram_floor_gb": verdict["floor_gb"],
-        "first_frame": available and h3_supports_first_frame(),
-        "chain": available and h3_supports_chain(),
+        "first_frame": available and (_ref2va_active or h3_supports_first_frame()),
+        "chain": available and (not _ref2va_active) and h3_supports_chain(),
         # Per-window prompts — a SECOND probe, not a synonym for `chain`:
         # chaining and `--chain-prompts` landed on the runner at different
         # times, so a pack exists that renders 10 s / 15 s and cannot be told
         # what each window should do. False hides the control and leaves the
         # cell carrying H3_TIER_CHAIN_NOTE_LEGACY instead.
-        "chain_prompts": available and h3_supports_chain_prompts(),
+        "chain_prompts": available and (not _ref2va_active) and h3_supports_chain_prompts(),
         # 4.19 H3 capabilities, each probed on the INSTALLED runner so an older
         # pack hides the control instead of failing 30 s into a render.
-        "keyframes": available and h3_supports_keyframes(),
-        "continuation": available and h3_supports_continuation(),
-        "extend": available and h3_supports_extend(),
-        "audio_drive": available and h3_supports_audio_drive(),
-        "video_to_audio": available and h3_supports_video_to_audio(),
+        "keyframes": available and (_ref2va_active or h3_supports_keyframes()),
+        "continuation": available and (not _ref2va_active) and h3_supports_continuation(),
+        "extend": available and (not _ref2va_active) and h3_supports_extend(),
+        "audio_drive": available and (not _ref2va_active) and h3_supports_audio_drive(),
+        "video_to_audio": available and (not _ref2va_active) and h3_supports_video_to_audio(),
         # The `?` copy for that control, so the sentence explaining the
         # mechanic lives next to the mechanic.
         "chain_prompt_help": H3_CHAIN_PROMPT_HELP,
@@ -27430,7 +27477,7 @@ def h3_status() -> dict:
                    "dir": str(_h3_turbo_dir()), "missing": [],
                    "note": H3_TURBO_NOTE, "label": "Turbo"}),
         # Speed switch "Fast" (TaoMate 3-step adapter). Same three-cause shape as Turbo.
-        "reference": {"supported": bool(available and h3_supports_reference()),
+        "reference": {"supported": bool(available and (_ref2va_active or h3_supports_reference())),
                       "modes": list(H3_REFERENCE_MODES), "size": H3_REFERENCE_SIZE},
         # References (Pro): MiniMax H3's own reference model, up to three pictures.
         "references": h3_refs_status(base_available=available),
@@ -43178,7 +43225,7 @@ def _sb_known_character_ids() -> list:
 def _sb_h3_available() -> bool:
     """Can this machine actually render an H3 shot right now?"""
     try:
-        return bool(h3_capable() and not h3_paths()["missing"])
+        return bool(h3_capable() and (not h3_paths()["missing"] or _h3_ref2va_ready()))
     except Exception:
         return False
 
@@ -58341,6 +58388,165 @@ def h3_memory_hold(job: dict | None, cmd: list[str], env: dict | None,
 
 
 
+def _run_h3_ref2va_job(job: dict) -> None:
+    """Render any Hailuo H3 job (t2v/i2v/character/keyframes/storyboard) via HyperFlow-H3-Flash-REF2VA-4bit + mlx-serve."""
+    import base64
+    import tempfile
+    import urllib.request
+    import uuid
+
+    t0 = time.time()
+    p = job.get("params") or {}
+    mode = str(p.get("mode") or "t2v").strip().lower()
+    prompt = str(p.get("prompt") or "").strip()
+    if not prompt:
+        raise RuntimeError("Prompt is required for H3 Ref2VA.")
+
+    tier_key = _h3_job_tier(p)
+    tier = H3_TIERS.get(tier_key, {})
+    req_w = int(p.get("width") or tier.get("width") or 832)
+    req_h = int(p.get("height") or tier.get("height") or 480)
+    if req_w > req_h:
+        w, h = 832, 480
+    elif req_h > req_w:
+        w, h = 480, 832
+    else:
+        w, h = 512, 512
+
+    length_str = str(p.get("h3_length") or tier.get("length") or "3s")
+    frames = 121 if "5" in length_str else 73
+    steps = int(p.get("steps") or 6)
+    if steps < 4 or steps > 20:
+        steps = 6
+
+    ref_images: list[str] = []
+    seen_paths: set[str] = set()
+    for key in ("image", "last_image", "end_image", "h3_reference", "h3_reference2", "h3_reference3"):
+        val = str(p.get(key) or "").strip()
+        if val and val not in seen_paths and Path(val).is_file():
+            seen_paths.add(val)
+            ref_images.append(base64.b64encode(Path(val).read_bytes()).decode("ascii"))
+    for list_key in ("character_images", "pictures", "ingredients"):
+        items = p.get(list_key)
+        if isinstance(items, list):
+            for item in items:
+                val = str(item.get("path") if isinstance(item, dict) else item or "").strip()
+                if val and val not in seen_paths and Path(val).is_file():
+                    seen_paths.add(val)
+                    ref_images.append(base64.b64encode(Path(val).read_bytes()).decode("ascii"))
+    ref_images = ref_images[:9]
+
+    if ref_images and "<Picture" not in prompt:
+        tags = " ".join(f"<Picture {i + 1}>" for i in range(len(ref_images)))
+        prompt = f"{tags} {prompt}"
+
+    push(f"[h3] HyperFlow H3 Ref2VA ({w}x{h}, {frames}f, {steps} steps, {len(ref_images)} ref(s))...")
+    try:
+        HELPER.kill()
+    except Exception:
+        pass
+
+    mlx_bin = shutil.which("mlx-serve") or "/opt/homebrew/bin/mlx-serve"
+    ffmpeg_bin = str(FFMPEG) if Path(FFMPEG).is_file() else (shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg")
+    port = 8299
+    proc = None
+    tmp_dir = None
+    try:
+        proc = subprocess.Popen(
+            [mlx_bin, "--model", str(MODELS_DIR / "hyperflow-h3-ref2va-4bit"), "--serve", "--port", str(port)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        ok_up = False
+        for _ in range(90):
+            if proc.poll() is not None:
+                break
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=1.5) as r:
+                    if r.status == 200:
+                        ok_up = True
+                        break
+            except Exception:
+                time.sleep(1.0)
+        if not ok_up:
+            raise RuntimeError("Could not start mlx-serve on port 8299.")
+
+        req_body: dict = {
+            "prompt": prompt,
+            "width": w,
+            "height": h,
+            "frames": frames,
+            "steps": steps,
+            "stream": False,
+        }
+        if ref_images:
+            req_body["ref_images"] = ref_images
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/video/generations",
+            data=json.dumps(req_body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=900) as resp:
+            out_json = json.loads(resp.read().decode("utf-8"))
+
+        if out_json.get("format") != "rgb8" or not out_json.get("data"):
+            err = out_json.get("error", {}).get("message") if isinstance(out_json.get("error"), dict) else "Unexpected mlx-serve response"
+            raise RuntimeError(err)
+
+        rw = int(out_json.get("width") or w)
+        rh = int(out_json.get("height") or h)
+        rfps = int(out_json.get("fps") or 24)
+        tmp_dir = tempfile.mkdtemp(prefix="h3r2v_job_")
+        raw_rgb = Path(tmp_dir) / "out.rgb"
+        raw_rgb.write_bytes(base64.b64decode(out_json["data"]))
+
+        out_name = f"h3_{int(time.time())}_{job.get('id') or uuid.uuid4().hex[:6]}.mp4"
+        final_target = OUTPUT / out_name
+        cmd = [ffmpeg_bin, "-y", "-f", "rawvideo", "-pixel_format", "rgb24",
+               "-video_size", f"{rw}x{rh}", "-framerate", str(rfps), "-i", str(raw_rgb)]
+        if out_json.get("audio_data"):
+            asr = int(out_json.get("audio_sample_rate") or 44100)
+            ach = int(out_json.get("audio_channels") or 2)
+            raw_pcm = Path(tmp_dir) / "out.pcm"
+            raw_pcm.write_bytes(base64.b64decode(out_json["audio_data"]))
+            cmd += ["-f", "s16le", "-ar", str(asr), "-ac", str(ach), "-i", str(raw_pcm)]
+        cmd += ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+        if out_json.get("audio_data"):
+            cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
+        cmd.append(str(final_target))
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        elapsed = round(time.time() - t0, 1)
+        sidecar = {
+            "params": {**p, "seed_used": int(p.get("seed") or 0), "width": rw, "height": rh, "frames": frames},
+            "engine": "h3",
+            "command": "mlx-serve-h3-ref2va",
+            "h3": {
+                "profile": "HyperFlow-H3-Ref2VA-4bit",
+                "tier": tier_key,
+                "frames": frames,
+                "delivered_frames": frames,
+                "fps": rfps,
+            },
+            "video_duration_sec": round(frames / max(1, rfps), 2),
+            "elapsed_seconds": elapsed,
+        }
+        write_sidecar(final_target.with_suffix(final_target.suffix + ".json"), sidecar)
+        job["output_path"] = str(final_target)
+        p["elapsed_seconds"] = elapsed
+        push(f"[h3] done in {elapsed}s → {final_target.name}")
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def run_h3_job_inner(job: dict) -> None:
     """Render one job on the Hailuo H3 engine (optional subprocess pack).
 
@@ -58382,6 +58588,12 @@ def run_h3_job_inner(job: dict) -> None:
     p = job["params"]
     mode = (p.get("mode") or "t2v").strip().lower()
     paths = h3_paths()
+    if paths["missing"] and _h3_ref2va_ready():
+        PRO_PREP_COORDINATOR.begin_render(_h3_render_id)
+        try:
+            return _run_h3_ref2va_job(job)
+        finally:
+            PRO_PREP_COORDINATOR.end_render(_h3_render_id)
 
     # ---- gates ----------------------------------------------------------
     if not h3_capable():
