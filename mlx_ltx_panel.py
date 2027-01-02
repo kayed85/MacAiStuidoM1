@@ -27466,7 +27466,15 @@ def h3_status() -> dict:
         # flag because "off" has three causes the UI must not conflate: H3
         # itself isn't there, the runner predates --lora, or neither accepted
         # repack is on disk.
-        "turbo": (h3_turbo_status() if available else
+        "turbo": ({"available": False, "supported": False, "downloaded": False,
+                   "reason": "ref2va_builtin", "steps": H3_TURBO_STEPS,
+                   "download_gb": H3_TURBO_DOWNLOAD_GB, "repo": H3_TURBO_REPO,
+                   "adapter": None, "adapter_version": None, "fallback": False,
+                   "install_available": False, "installing": False,
+                   "install_note": "غير مطلوب — موديل HyperFlow H3 Ref2VA يعمل بـ 6 خطوات تلقائياً.",
+                   "dir": str(_h3_turbo_dir()), "missing": [],
+                   "note": H3_TURBO_NOTE, "label": "Turbo"} if _ref2va_active else
+                  h3_turbo_status() if available else
                   {"available": False, "supported": False, "downloaded": False,
                    "reason": "h3_" + paths["reason"], "steps": H3_TURBO_STEPS,
                    "download_gb": H3_TURBO_DOWNLOAD_GB, "repo": H3_TURBO_REPO,
@@ -27484,7 +27492,18 @@ def h3_status() -> dict:
         "revoice": (h3_revoice_status() if available else
                     {"supported": False, "default": H3_REVOICE_DEFAULT,
                      "points": H3_REVOICE_POINTS, "label": H3_REVOICE_LABEL}),
-        "tristep": (h3_tristep_status() if available else
+        "tristep": ({"available": False, "supported": False, "downloaded": False,
+                     "reason": "ref2va_builtin",
+                     "steps": H3_TRISTEP_STEPS, "forwards": H3_TRISTEP_FORWARDS,
+                     "sigma_subset": H3_TRISTEP_SIGMA_SUBSET,
+                     "download_gb": H3_TRISTEP_DOWNLOAD_GB,
+                     "repo": H3_TRISTEP_REPO, "source_repo": H3_TRISTEP_SOURCE_REPO,
+                     "license": H3_TRISTEP_LICENSE, "adapter": None,
+                     "adapter_version": None, "install_available": False,
+                     "installing": False, "download": {}, "dir": str(_h3_turbo_dir()),
+                     "missing": [], "note": H3_TRISTEP_NOTE,
+                     "label": H3_TRISTEP_LABEL} if _ref2va_active else
+                    h3_tristep_status() if available else
                     {"available": False, "supported": False, "downloaded": False,
                      "reason": "h3_" + paths["reason"],
                      "steps": H3_TRISTEP_STEPS, "forwards": H3_TRISTEP_FORWARDS,
@@ -27497,7 +27516,16 @@ def h3_status() -> dict:
                      "missing": [], "note": H3_TRISTEP_NOTE,
                      "label": H3_TRISTEP_LABEL}),
         # lightx2v v1.3 — Best at High. Same three-cause shape as Fast.
-        "v13": (h3_v13_status() if available else
+        "v13": ({"available": False, "supported": False, "downloaded": False,
+                 "reason": "ref2va_builtin", "steps": H3_V13_STEPS,
+                 "forwards": H3_V13_FORWARDS, "qualities": list(H3_V13_QUALITIES),
+                 "modes": list(H3_V13_MODES), "download_gb": H3_V13_DOWNLOAD_GB,
+                 "disk_need_gb": H3_V13_DISK_NEED_GB, "repo": H3_V13_REPO,
+                 "license": H3_V13_LICENSE, "code_license": H3_V13_CODE_LICENSE,
+                 "name": H3_V13_NAME, "label": H3_V13_LABEL, "credit": H3_V13_CREDIT,
+                 "adapter": None, "install_available": False, "installing": False,
+                 "download": {}, "dir": str(_h3_turbo_dir()), "missing": []} if _ref2va_active else
+                h3_v13_status() if available else
                 {"available": False, "supported": False, "downloaded": False,
                  "reason": "h3_" + paths["reason"], "steps": H3_V13_STEPS,
                  "forwards": H3_V13_FORWARDS, "qualities": list(H3_V13_QUALITIES),
@@ -27508,7 +27536,17 @@ def h3_status() -> dict:
                  "adapter": None, "install_available": False, "installing": False,
                  "download": {}, "dir": str(_h3_turbo_dir()), "missing": []}),
         # H3 Flex Turbo — the faster Flex. Same shape as Flex.
-        "flex_turbo": (h3_flex_turbo_status() if available else
+        "flex_turbo": ({"available": False, "supported": False, "downloaded": False, "pro": False,
+                        "reason": "ref2va_builtin",
+                        "steps": H3_FLEX_TURBO_SPEC["steps"], "forwards": H3_FLEX_TURBO_SPEC["forwards"],
+                        "modes": list(H3_FLEX_TURBO_MODES), "download_gb": H3_FLEX_TURBO_DOWNLOAD_GB,
+                        "disk_need_gb": H3_FLEX_TURBO_DISK_NEED_GB, "repo": H3_FLEX_TURBO_SPEC["repo"],
+                        "license": H3_FLEX_LICENSE, "name": H3_FLEX_TURBO_NAME,
+                        "label": H3_FLEX_TURBO_LABEL, "credit": H3_FLEX_TURBO_CREDIT,
+                        "credit_by": H3_FLEX_TURBO_SPEC["credit_by"],
+                        "notice": H3_FLEX_NOTICE, "adapter": None, "install_available": False,
+                        "installing": False, "download": {}} if _ref2va_active else
+                       h3_flex_turbo_status() if available else
                        {"available": False, "supported": False, "downloaded": False, "pro": False,
                         "reason": "h3_" + paths["reason"],
                         "steps": H3_FLEX_TURBO_SPEC["steps"], "forwards": H3_FLEX_TURBO_SPEC["forwards"],
@@ -27531,7 +27569,16 @@ def h3_status() -> dict:
         "ming": ming_status(),
         "ideogram46": ideogram46_status(),
         # Pika H3 Flex — a Speed choice of its own. Same three-cause shape.
-        "flex": (h3_flex_status() if available else
+        "flex": ({"available": False, "supported": False, "downloaded": False,
+                  "reason": "ref2va_builtin", "steps": H3_FLEX_STEPS,
+                  "forwards": H3_FLEX_FORWARDS, "modes": list(H3_FLEX_MODES),
+                  "download_gb": H3_FLEX_DOWNLOAD_GB,
+                  "disk_need_gb": H3_FLEX_DISK_NEED_GB, "repo": H3_FLEX_REPO,
+                  "license": H3_FLEX_LICENSE, "code_license": H3_FLEX_CODE_LICENSE,
+                  "name": H3_FLEX_NAME, "label": H3_FLEX_LABEL, "credit": H3_FLEX_CREDIT,
+                  "notice": H3_FLEX_NOTICE, "adapter": None, "install_available": False,
+                  "installing": False, "download": {}} if _ref2va_active else
+                 h3_flex_status() if available else
                  {"available": False, "supported": False, "downloaded": False,
                   "reason": "h3_" + paths["reason"], "steps": H3_FLEX_STEPS,
                   "forwards": H3_FLEX_FORWARDS, "modes": list(H3_FLEX_MODES),
