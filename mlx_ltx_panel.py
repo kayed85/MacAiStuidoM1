@@ -15137,12 +15137,10 @@ def h3_cell_gate(cell: dict, mode: str = "t2v") -> tuple[bool, str]:
     can fall back with the same sentence in the log — one predicate, two
     consumers, no drift."""
     if _h3_ref2va_active():
-        if cell.get("pro_draft") or cell.get("fast_hd"):
-            return (False, "HyperFlow H3 Ref2VA uses its built-in 6-step Flash pass.")
         if int(cell.get("frames") or 0) > 130 or int(cell.get("chain_windows") or 1) > 1:
             return (False, "HyperFlow H3 Ref2VA supports up to 5 s clips (121 frames).")
-        if cell.get("quality") in ("native", "high_720p"):
-            return (False, "HyperFlow H3 Ref2VA renders at 480p/512p on 16 GB Macs.")
+        if cell.get("quality") == "native":
+            return (False, "Native resolution requires 24 GB+ RAM; use Fast HD or High 720p.")
         return (True, "")
     if cell.get("pro_draft"):
         ok, reason, _code = h3_drafts_gate(cell, mode)
@@ -58462,9 +58460,19 @@ def _run_h3_ref2va_job(job: dict) -> None:
 
     length_str = str(p.get("h3_length") or tier.get("length") or "3s")
     frames = 121 if "5" in length_str else 73
-    steps = int(p.get("steps") or 6)
+    quality_str = str(p.get("h3_quality") or tier.get("quality") or "draft").lower()
+    want_720p = bool(tier.get("fast_hd") or quality_str in ("fast_hd", "high_720p") or "720" in tier_key)
+    default_steps = 4 if "ultra" in tier_key or "ultra" in quality_str else (
+        5 if ("fast_draft" in tier_key or "fast_draft" in quality_str) else (
+            8 if quality_str in ("high", "high_720p") else 6
+        )
+    )
+    steps = int(p.get("steps") or default_steps)
     if steps < 4 or steps > 20:
-        steps = 6
+        steps = default_steps
+    dlg_lang = str(p.get("dialogue_lang") or "").strip()
+    if dlg_lang and dlg_lang != "English" and f"[{dlg_lang}]" not in prompt:
+        prompt = f"[Spoken dialogue language: {dlg_lang}] {prompt}"
 
     ref_images: list[str] = []
     seen_paths: set[str] = set()
@@ -58558,6 +58566,13 @@ def _run_h3_ref2va_job(job: dict) -> None:
             raw_pcm = Path(tmp_dir) / "out.pcm"
             raw_pcm.write_bytes(base64.b64decode(out_json["audio_data"]))
             cmd += ["-f", "s16le", "-ar", str(asr), "-ac", str(ach), "-i", str(raw_pcm)]
+        if want_720p:
+            if rw > rh:
+                cmd += ["-vf", "scale=1280:720:flags=lanczos"]
+            elif rh > rw:
+                cmd += ["-vf", "scale=720:1280:flags=lanczos"]
+            else:
+                cmd += ["-vf", "scale=720:720:flags=lanczos"]
         cmd += ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
         if out_json.get("audio_data"):
             cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
