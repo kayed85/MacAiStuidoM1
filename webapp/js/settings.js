@@ -550,31 +550,10 @@ function updateModelsCard(s) {
   // low-RAM engine isn't built yet" misread as "your Mac is not enough" beside
   // a size note that said 64 GB (X, 2026-09-24).
   if (h3s.needs_q8_dit) {
-    // H3-20: this branch never added 'dismissible' (the × only renders on
-    // that class — panel.css `.models-inline.dismissible .models-inline-
-    // dismiss`), so the banner was permanent on every 36-59 GB Mac. It also
-    // never checked `dismissed`, so a user who did dismiss it (nothing else
-    // sets the flag differently) would have kept seeing it anyway. And the
-    // body repeated the title almost verbatim: the title said "Hailuo H3
-    // runs on this Mac..." and h3s.ram_note (the FULL server sentence, built
-    // for the install-card modal) starts with "Hailuo H3 runs on this Mac —
-    // on its reduced-RAM lane..." — two sentences that opened the same way,
-    // wrapping to ~270px at 1440x900 and pushing Generate under the Now
-    // card. One short line here; the full explanation lives one click away
-    // in the install card, which already reads h3s.ram_note itself.
-    if (dismissed) { card.style.display = 'none'; return; }
-    const built = (h3s.reason === 'missing_q8_dit');
-    card.style.display = '';
-    card.classList.add('dismissible');
-    if (built) card.classList.add('state-warn');
-    icon.innerHTML = built
-      ? '<svg class="ph" aria-hidden="true"><use href="#ph-warning-fill"/></svg>'
-      : '<svg class="ph" aria-hidden="true"><use href="#ph-download-simple"/></svg>';
-    title.textContent = T('settings.hailuo_h3_can_run_on', 'Hailuo H3 can run on this Mac');
-    sub.textContent = built
-      ? T('settings.one_last_setup_step', 'One last setup step: about 5 minutes, nothing to download.')
-      : T('settings.needs_its_compact_q8_engine', 'Needs its compact (Q8) engine, built during install.');
-    setActions(`<button onclick="openH3InstallCard()">${T('settings.set_up_h3', 'Set up H3 →')}</button>`);
+    // Replaced by the integrated HyperFlow H3 Ref2VA tab (mlx-serve 4-bit),
+    // so keep the legacy Hailuo H3 Compact Q8 setup banner hidden.
+    card.style.display = 'none';
+    setActions('');
     return;
   }
   if (h3s.capable && !h3s.available && h3s.repairable) {
