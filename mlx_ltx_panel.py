@@ -58437,6 +58437,7 @@ def _run_h3_ref2va_job(job: dict) -> None:
     """Render any Hailuo H3 job (t2v/i2v/character/keyframes/storyboard) via HyperFlow-H3-Flash-REF2VA-4bit + mlx-serve."""
     import base64
     import tempfile
+    import urllib.error
     import urllib.request
     import uuid
 
@@ -58462,14 +58463,19 @@ def _run_h3_ref2va_job(job: dict) -> None:
     frames = 121 if "5" in length_str else 73
     quality_str = str(p.get("h3_quality") or tier.get("quality") or "draft").lower()
     want_720p = bool(tier.get("fast_hd") or quality_str in ("fast_hd", "high_720p") or "720" in tier_key)
-    default_steps = 4 if "ultra" in tier_key or "ultra" in quality_str else (
-        5 if ("fast_draft" in tier_key or "fast_draft" in quality_str) else (
-            8 if quality_str in ("high", "high_720p") else 6
-        )
+    default_steps = 4 if ("ultra" in tier_key or "ultra" in quality_str) else (
+        8 if quality_str in ("high", "high_720p") else 6
     )
-    steps = int(p.get("steps") or default_steps)
-    if steps < 4 or steps > 20:
+    raw_steps = int(p.get("steps") or default_steps)
+    # HyperFlow-H3-Flash-REF2VA-4bit only accepts step counts in {4, 6, 8}.
+    if p.get("h3_quality") or p.get("h3_tier"):
         steps = default_steps
+    elif raw_steps <= 4:
+        steps = 4
+    elif raw_steps >= 8:
+        steps = 8
+    else:
+        steps = 6
     dlg_lang = str(p.get("dialogue_lang") or "").strip()
     if dlg_lang and dlg_lang != "English" and f"[{dlg_lang}]" not in prompt:
         prompt = f"[Spoken dialogue language: {dlg_lang}] {prompt}"
@@ -58543,8 +58549,16 @@ def _run_h3_ref2va_job(job: dict) -> None:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=900) as resp:
-            out_json = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=1800) as resp:
+                out_json = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as he:
+            err_body = he.read().decode("utf-8", errors="replace")
+            try:
+                err_msg = json.loads(err_body).get("error", {}).get("message") or err_body
+            except Exception:
+                err_msg = err_body
+            raise RuntimeError(f"mlx-serve HTTP {he.code}: {err_msg}") from he
 
         if out_json.get("format") != "rgb8" or not out_json.get("data"):
             err = out_json.get("error", {}).get("message") if isinstance(out_json.get("error"), dict) else "Unexpected mlx-serve response"

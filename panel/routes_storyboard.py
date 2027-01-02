@@ -854,7 +854,8 @@ def post_h3ref2va_generate(h, path, qs, ctype) -> None:
             aspect = str(payload.get("aspect") or "9:16")
             w, hh = (480, 832) if aspect == "9:16" else ((512, 512) if aspect == "1:1" else (832, 480))
             frames = int(payload.get("frames") or 73)
-            steps = int(payload.get("steps") or 6)
+            raw_steps = int(payload.get("steps") or 6)
+            steps = 4 if raw_steps <= 4 else (8 if raw_steps >= 8 else 6)
             req_body: dict = {
                 "prompt": prompt,
                 "width": w,
