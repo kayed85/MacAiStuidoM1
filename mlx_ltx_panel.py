@@ -58562,18 +58562,31 @@ def _run_h3_ref2va_job(job: dict) -> None:
             except Exception:
                 err_msg = err_body
             if he.code == 400 and ("smaller canvas" in err_msg or "fewer frames" in err_msg):
-                fb_w, fb_h = (576, 320) if w > h else ((320, 576) if h > w else (384, 384))
-                fb_f = 56
-                if (fb_w, fb_h, fb_f) != (w, h, frames):
-                    push(f"[h3] RAM tight ({err_msg}) — retrying at {fb_w}x{fb_h}, {fb_f}f...")
+                fb_tiers = [
+                    ((576, 320) if w > h else ((320, 576) if h > w else (384, 384)), 56),
+                    ((448, 256) if w > h else ((256, 448) if h > w else (320, 320)), 56),
+                ]
+                out_json = None
+                last_err = err_msg
+                for (fb_w, fb_h), fb_f in fb_tiers:
+                    if (fb_w, fb_h, fb_f) == (w, h, frames):
+                        continue
+                    push(f"[h3] RAM tight ({last_err}) — retrying at {fb_w}x{fb_h}, {fb_f}f...")
                     w, h, frames = fb_w, fb_h, fb_f
                     try:
                         out_json = _call_mlx(w, h, frames)
+                        break
                     except urllib.error.HTTPError as he2:
                         eb2 = he2.read().decode("utf-8", errors="replace")
-                        raise RuntimeError(f"mlx-serve HTTP {he2.code}: {eb2}") from he2
-                else:
-                    raise RuntimeError(f"mlx-serve HTTP {he.code}: {err_msg}") from he
+                        try:
+                            last_err = json.loads(eb2).get("error", {}).get("message") or eb2
+                        except Exception:
+                            last_err = eb2
+                        if he2.code == 400 and ("smaller canvas" in last_err or "fewer frames" in last_err):
+                            continue
+                        raise RuntimeError(f"mlx-serve HTTP {he2.code}: {last_err}") from he2
+                if out_json is None:
+                    raise RuntimeError(f"mlx-serve HTTP 400: {last_err}") from he
             else:
                 raise RuntimeError(f"mlx-serve HTTP {he.code}: {err_msg}") from he
 
