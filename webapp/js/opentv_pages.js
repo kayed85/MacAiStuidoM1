@@ -993,7 +993,123 @@ function phosCopyLogs() {
   }
 }
 
+// ==================== H3 REF2VA (MLX-SERVE 4-BIT) ====================
+let _h3r2vImages = [];
+let _h3r2vVideoB64 = '';
+let _h3r2vPollTimer = null;
+
+async function h3r2vPageEnter() {
+  await h3r2vRefreshStatus();
+}
+
+async function h3r2vRefreshStatus() {
+  const badge = document.getElementById('h3r2vStatusBadge');
+  const out = document.getElementById('h3r2vOutBox');
+  const btn = document.getElementById('h3r2vGenBtn');
+  try {
+    const r = await (await fetch('/h3ref2va/status')).json();
+    if (!r || !r.ok) return;
+    const st = r.state || {};
+    if (badge) {
+      badge.textContent = st.running
+        ? (st.phase === 'generating' ? 'جاري التوليد بـ H3 Ref2VA...' : 'جاري تشغيل المحرك...')
+        : (r.ready ? 'جاهز ✓' : r.message);
+    }
+    if (btn) btn.disabled = !!st.running || !r.ready;
+    if (st.phase === 'done' && st.output_url && out) {
+      out.hidden = false;
+      out.innerHTML = `<div style="font-size:12px;margin-bottom:6px">تم التوليد وحفظه في المخرجات: <b>${_esc(st.output_name || '')}</b></div><video src="${_esc(st.output_url)}" controls autoplay loop playsinline style="width:100%;max-height:420px;border-radius:10px;background:#000"></video>`;
+    } else if (st.phase === 'error' && st.error && out) {
+      out.hidden = false;
+      out.innerHTML = `<div style="color:#ff6b6b;font-size:12.5px">خطأ: ${_esc(st.error)}</div>`;
+    }
+    if (!st.running && _h3r2vPollTimer) {
+      clearInterval(_h3r2vPollTimer);
+      _h3r2vPollTimer = null;
+    }
+  } catch (e) {}
+}
+
+function h3r2vAddImages(input) {
+  const files = Array.from((input && input.files) || []);
+  files.slice(0, 9 - _h3r2vImages.length).forEach(f => {
+    const rd = new FileReader();
+    rd.onload = () => {
+      _h3r2vImages.push({ name: f.name, dataUrl: String(rd.result || '') });
+      h3r2vRenderRefs();
+    };
+    rd.readAsDataURL(f);
+  });
+  if (input) input.value = '';
+}
+
+function h3r2vSetVideo(input) {
+  const f = input && input.files && input.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    _h3r2vVideoB64 = String(rd.result || '');
+    const nm = document.getElementById('h3r2vVidName');
+    if (nm) nm.textContent = `🎬 ${f.name}`;
+  };
+  rd.readAsDataURL(f);
+  if (input) input.value = '';
+}
+
+function h3r2vClearRefs() {
+  _h3r2vImages = [];
+  _h3r2vVideoB64 = '';
+  const nm = document.getElementById('h3r2vVidName');
+  if (nm) nm.textContent = '';
+  h3r2vRenderRefs();
+}
+
+function h3r2vRenderRefs() {
+  const strip = document.getElementById('h3r2vImgStrip');
+  if (!strip) return;
+  strip.innerHTML = _h3r2vImages.map((im, i) => `
+    <div style="display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px;border:1px solid rgba(255,255,255,.15);border-radius:8px">
+      <img src="${_esc(im.dataUrl)}" style="width:64px;height:64px;object-fit:cover;border-radius:6px">
+      <button type="button" class="ghost-btn" style="padding:1px 6px;font-size:10px;width:auto" onclick="const p=document.getElementById('h3r2vPrompt');if(p){p.value=(p.value?p.value+' ':'')+'<Picture ${i+1}>';p.focus();}">&lt;Picture ${i + 1}&gt;</button>
+    </div>
+  `).join('');
+}
+
+async function h3r2vGenerate(btn) {
+  const prompt = (document.getElementById('h3r2vPrompt') || {}).value || '';
+  if (!prompt.trim()) {
+    if (typeof phosToast === 'function') phosToast('اكتب وصف الفيديو أولاً.', { kind: 'danger' });
+    return;
+  }
+  const body = {
+    prompt: prompt.trim(),
+    aspect: (document.getElementById('h3r2vAspect') || {}).value || '9:16',
+    frames: Number((document.getElementById('h3r2vFrames') || {}).value || 73),
+    steps: Number((document.getElementById('h3r2vSteps') || {}).value || 6),
+    ref_images: _h3r2vImages.map(x => x.dataUrl),
+    ref_video_b64: _h3r2vVideoB64,
+  };
+  try {
+    const r = await (await fetch('/h3ref2va/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })).json();
+    if (!r || !r.ok) {
+      if (typeof phosToast === 'function') phosToast((r && r.error) || 'تعذر بدء التوليد.', { kind: 'danger' });
+      return;
+    }
+    if (typeof phosToast === 'function') phosToast('بدأ توليد الفيديو على HyperFlow H3 Ref2VA ▶');
+    if (_h3r2vPollTimer) clearInterval(_h3r2vPollTimer);
+    _h3r2vPollTimer = setInterval(h3r2vRefreshStatus, 2500);
+    h3r2vRefreshStatus();
+  } catch (e) {
+    if (typeof phosToast === 'function') phosToast(String(e), { kind: 'danger' });
+  }
+}
+
 Object.assign(globalThis, {
+  h3r2vPageEnter, h3r2vAddImages, h3r2vSetVideo, h3r2vClearRefs, h3r2vGenerate,
   phosCopyLogs,
   freeGradeOpen, freeGradeClose, freeGradePick, freeGradeCubePicked, freeGradeApply,
   templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvToggleCardLang, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,

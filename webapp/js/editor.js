@@ -15818,6 +15818,8 @@ function workflowSwitch(name) {
   if (tplTab) tplTab.hidden = (name !== 'templates');
   const wfTab = document.getElementById('workflowsSection');
   if (wfTab) wfTab.hidden = (name !== 'workflows');
+  const h3r2vTab = document.getElementById('h3ref2vaSection');
+  if (h3r2vTab) h3r2vTab.hidden = (name !== 'h3ref2va');
   const gradeTab = document.getElementById('gradeSection');
   if (gradeTab) gradeTab.hidden = (name !== 'grade');
   if (name !== 'grade' && typeof gradeTabLeave === 'function') { try { gradeTabLeave(); } catch (e) {} }
@@ -15894,6 +15896,9 @@ function workflowSwitch(name) {
   } else if (name === 'workflows') {
     if (manual) manual.style.display = 'none';
     if (typeof workflowsPageEnter === 'function') { try { workflowsPageEnter(); } catch (e) { console.warn('workflowsPageEnter failed', e); } }
+  } else if (name === 'h3ref2va') {
+    if (manual) manual.style.display = 'none';
+    if (typeof h3r2vPageEnter === 'function') { try { h3r2vPageEnter(); } catch (e) { console.warn('h3r2vPageEnter failed', e); } }
   } else if (name === 'grade') {
     // Grade: color for any finished clip. The screen comes from the Pro pack; its door is webapp/js/grade.js.
     if (manual) manual.style.display = 'none';

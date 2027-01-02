@@ -753,6 +753,195 @@ def post_editor_free_grade(h, path, qs, ctype) -> None:
                 pass
 
 
+# ====== HyperFlow H3 Flash Ref2VA (mlx-serve 4-bit) =================
+_H3R2V_LOCK = None
+_H3R2V_STATE = {"running": False, "phase": "idle", "error": "", "output_url": "", "output_name": ""}
+
+
+def _h3r2v_lock():
+    global _H3R2V_LOCK
+    if _H3R2V_LOCK is None:
+        import threading
+        _H3R2V_LOCK = threading.Lock()
+    return _H3R2V_LOCK
+
+
+def _h3r2v_model_dir():
+    return P.MODELS_DIR / "hyperflow-h3-ref2va-4bit"
+
+
+def _h3r2v_ready() -> tuple[bool, str]:
+    import shutil
+    if not (shutil.which("mlx-serve") or P.Path("/opt/homebrew/bin/mlx-serve").is_file()):
+        return False, "mlx-serve غير مثبت"
+    mdir = _h3r2v_model_dir()
+    if not mdir.is_dir():
+        return False, "مودل HyperFlow-H3-Flash-REF2VA-4bit غير محمّل بعد"
+    sf = list(mdir.glob("*.safetensors"))
+    parts = list(mdir.rglob("*.incomplete"))
+    if parts or len(sf) < 2:
+        return False, "جاري تحميل المودل في الخلفية..."
+    return True, "جاهز"
+
+
+@get("/h3ref2va/status")
+def get_h3ref2va_status(h, parsed) -> None:
+    ready, msg = _h3r2v_ready()
+    h._json({"ok": True, "ready": ready, "message": msg, "state": dict(_H3R2V_STATE)})
+
+
+@post("/h3ref2va/generate")
+def post_h3ref2va_generate(h, path, qs, ctype) -> None:
+    import base64, json, shutil, subprocess, tempfile, threading, time, urllib.request, uuid
+    _rb = h._read_form_body()
+    if _rb is None:
+        return
+    body, _form = _rb
+    try:
+        payload = json.loads(body) if body.strip().startswith("{") else {}
+    except Exception:
+        payload = {}
+    ready, msg = _h3r2v_ready()
+    if not ready:
+        h._json({"ok": False, "error": msg}, 409)
+        return
+    prompt = str(payload.get("prompt") or "").strip()
+    if not prompt:
+        h._json({"ok": False, "error": "اكتب وصف الفيديو أولاً."}, 400)
+        return
+    with _h3r2v_lock():
+        if _H3R2V_STATE["running"]:
+            h._json({"ok": False, "error": "يوجد توليد H3 Ref2VA قيد التنفيذ حالياً."}, 409)
+            return
+        _H3R2V_STATE.update({"running": True, "phase": "starting", "error": "", "output_url": "", "output_name": ""})
+
+    def _worker():
+        proc = None
+        tmp_dir = None
+        acquired = False
+        try:
+            acquired = P._GPU_LOCK.acquire(timeout=5.0)
+            if not acquired:
+                _H3R2V_STATE.update({"running": False, "phase": "error", "error": "جهاز الـ GPU مشغول برندر آخر حالياً."})
+                return
+            try:
+                P.HELPER.kill()
+            except Exception:
+                pass
+            mlx_bin = shutil.which("mlx-serve") or "/opt/homebrew/bin/mlx-serve"
+            ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+            port = 8299
+            proc = subprocess.Popen(
+                [mlx_bin, "--model", str(_h3r2v_model_dir()), "--serve", "--port", str(port)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            ok_up = False
+            for _ in range(90):
+                if proc.poll() is not None:
+                    break
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=1.5) as r:
+                        if r.status == 200:
+                            ok_up = True
+                            break
+                except Exception:
+                    time.sleep(1.0)
+            if not ok_up:
+                raise RuntimeError("تعذر تشغيل خادم mlx-serve على المنفذ 8299.")
+
+            _H3R2V_STATE["phase"] = "generating"
+            aspect = str(payload.get("aspect") or "9:16")
+            w, hh = (480, 832) if aspect == "9:16" else ((512, 512) if aspect == "1:1" else (832, 480))
+            frames = int(payload.get("frames") or 73)
+            steps = int(payload.get("steps") or 6)
+            req_body: dict = {
+                "prompt": prompt,
+                "width": w,
+                "height": hh,
+                "frames": frames,
+                "steps": steps,
+                "stream": False,
+            }
+            ref_imgs = []
+            for item in (payload.get("ref_images") or [])[:9]:
+                s = str(item or "").strip()
+                if "," in s and s.startswith("data:"):
+                    s = s.split(",", 1)[1]
+                if s:
+                    ref_imgs.append(s)
+            if ref_imgs:
+                req_body["ref_images"] = ref_imgs
+
+            ref_vid_b64 = str(payload.get("ref_video_b64") or "").strip()
+            if ref_vid_b64:
+                if "," in ref_vid_b64 and ref_vid_b64.startswith("data:"):
+                    ref_vid_b64 = ref_vid_b64.split(",", 1)[1]
+                tmp_dir = tempfile.mkdtemp(prefix="h3r2v_")
+                vfile = P.Path(tmp_dir) / "ref.mp4"
+                vfile.write_bytes(base64.b64decode(ref_vid_b64))
+                fdir = P.Path(tmp_dir) / "frames"
+                fdir.mkdir()
+                subprocess.run([ffmpeg, "-y", "-i", str(vfile), "-vf", "fps=24,scale=480:-2", "-frames:v", "39", str(fdir / "f_%03d.jpg")], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                vframes = [base64.b64encode(fp.read_bytes()).decode("ascii") for fp in sorted(fdir.glob("*.jpg"))]
+                # mlx-serve requires frame count = 5 + 17*k (5, 22, 39)
+                n_keep = 39 if len(vframes) >= 39 else (22 if len(vframes) >= 22 else (5 if len(vframes) >= 5 else 0))
+                if n_keep >= 5:
+                    req_body["ref_videos"] = [{"frames": vframes[:n_keep]}]
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/video/generations",
+                data=json.dumps(req_body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=900) as resp:
+                out_json = json.loads(resp.read().decode("utf-8"))
+
+            if out_json.get("format") != "rgb8" or not out_json.get("data"):
+                raise RuntimeError(out_json.get("error", {}).get("message") if isinstance(out_json.get("error"), dict) else "استجابة غير متوقعة من mlx-serve")
+
+            rw = int(out_json.get("width") or w)
+            rh = int(out_json.get("height") or hh)
+            rfps = int(out_json.get("fps") or 24)
+            rgb_bytes = base64.b64decode(out_json["data"])
+            if tmp_dir is None:
+                tmp_dir = tempfile.mkdtemp(prefix="h3r2v_")
+            raw_rgb = P.Path(tmp_dir) / "out.rgb"
+            raw_rgb.write_bytes(rgb_bytes)
+
+            out_name = f"h3ref2va_{int(time.time())}_{uuid.uuid4().hex[:4]}.mp4"
+            out_path = P.OUTPUT / out_name
+            cmd = [ffmpeg, "-y", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{rw}x{rh}", "-framerate", str(rfps), "-i", str(raw_rgb)]
+            if out_json.get("audio_data"):
+                asr = int(out_json.get("audio_sample_rate") or 44100)
+                ach = int(out_json.get("audio_channels") or 2)
+                raw_pcm = P.Path(tmp_dir) / "out.pcm"
+                raw_pcm.write_bytes(base64.b64decode(out_json["audio_data"]))
+                cmd += ["-f", "s16le", "-ar", str(asr), "-ac", str(ach), "-i", str(raw_pcm)]
+            cmd += ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+            if out_json.get("audio_data"):
+                cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
+            cmd.append(str(out_path))
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _H3R2V_STATE.update({"running": False, "phase": "done", "error": "", "output_url": f"/output/{out_name}", "output_name": out_name})
+        except Exception as exc:
+            _H3R2V_STATE.update({"running": False, "phase": "error", "error": str(exc)})
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    proc.kill()
+            if acquired:
+                P._GPU_LOCK.release()
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    h._json({"ok": True, "started": True})
+
+
 @post("/storyboard/opentv-create")
 def post_storyboard_opentv_create(h, path, qs, ctype) -> None:
     _rb = h._read_form_body()

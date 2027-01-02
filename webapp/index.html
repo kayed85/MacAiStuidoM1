@@ -408,6 +408,7 @@
       <button data-workflow="storyboard" role="tab" aria-selected="false" data-i18n="workflowTabs.storyboard"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-film-slate"/></svg>Storyboard<span class="new-badge sb-live" id="sbTabCount" hidden></span></button>
       <button data-workflow="templates" role="tab" aria-selected="false"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-sparkle"/></svg>Templates<span class="new-badge">OpenTV</span></button>
       <button data-workflow="workflows" role="tab" aria-selected="false"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-git-branch"/></svg>Workflows<span class="new-badge">Nodes</span></button>
+      <button data-workflow="h3ref2va" role="tab" aria-selected="false"><svg class="ph wf-icon" aria-hidden="true"><use href="#ph-film-strip"/></svg>H3 Ref2VA<span class="new-badge">4-bit</span></button>
       <!-- The Editor is a PLACE, not a room inside the Storyboard. It opens
            with no board, on clips from any engine, and it stays open while
            you go and look at something else. -->
@@ -568,6 +569,50 @@
           <button type="button" class="ghost-btn" onclick="wfAddNode('video')">+ عقدة فيديو (LTX-2.5 / H3)</button>
           <button type="button" class="ghost-btn" onclick="wfAddNode('audio')">+ عقدة صوت (YuE2)</button>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============== H3 REF2VA PAGE ============== -->
+  <section class="remote-page wf-full-page" id="h3ref2vaSection" hidden>
+    <div class="otv-page-wrap" style="max-width:980px">
+      <header class="otv-page-head">
+        <div>
+          <h2 class="otv-page-title">HyperFlow H3 Flash · Ref2VA (4-bit)</h2>
+          <p class="otv-page-sub">بديل Hailuo H3 الكامل: يدعم دمج حتى 9 صور + فيديو مرجعي + صوت ستيريو في 4–8 خطوات عبر <code>mlx-serve</code>.</p>
+        </div>
+        <span class="sb-opentv-pill" id="h3r2vStatusBadge">جاري الفحص...</span>
+      </header>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-top:10px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="file" id="h3r2vImgFiles" accept="image/*" multiple hidden onchange="h3r2vAddImages(this)">
+          <button type="button" class="ghost-btn" style="width:auto" onclick="document.getElementById('h3r2vImgFiles').click()">📎 إضافة صور مرجعية (&lt;Picture N&gt;)</button>
+          <input type="file" id="h3r2vVidFile" accept="video/*" hidden onchange="h3r2vSetVideo(this)">
+          <button type="button" class="ghost-btn" style="width:auto" onclick="document.getElementById('h3r2vVidFile').click()">🎬 إضافة فيديو مرجعي (اختياري)</button>
+          <span id="h3r2vVidName" style="font-size:12px;opacity:.8"></span>
+          <button type="button" class="ghost-btn" id="h3r2vClearBtn" style="width:auto" onclick="h3r2vClearRefs()">مسح المراجع</button>
+        </div>
+        <div id="h3r2vImgStrip" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+        <textarea id="h3r2vPrompt" class="composer-prompt" rows="4" placeholder="اكتب وصف الفيديو مع ذكر <Picture 1> و <Picture 2> لكل صورة (مثلاً: <Picture 2> walking in a sunlit market carrying <Picture 1> in hand)..."></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="ghost-btn" style="width:auto" onclick="phosEnhanceEl('h3r2vPrompt', 'image', this)">✨ Enhance / ترجمة</button>
+          <select id="h3r2vAspect" class="sb-input" style="width:auto">
+            <option value="9:16">9:16 عمودي (480×832)</option>
+            <option value="16:9">16:9 أفقي (832×480)</option>
+            <option value="1:1">1:1 مربع (512×512)</option>
+          </select>
+          <select id="h3r2vFrames" class="sb-input" style="width:auto">
+            <option value="73">3 ثوانٍ (73 إطار)</option>
+            <option value="121">5 ثوانٍ (121 إطار)</option>
+          </select>
+          <select id="h3r2vSteps" class="sb-input" style="width:auto">
+            <option value="6" selected>6 خطوات (موصى به)</option>
+            <option value="4">4 خطوات (أسرع)</option>
+            <option value="8">8 خطوات (أدق)</option>
+          </select>
+          <button type="button" class="primary-btn" id="h3r2vGenBtn" style="width:auto;margin-inline-start:auto" onclick="h3r2vGenerate(this)">توليد الفيديو بـ H3 Ref2VA ▶</button>
+        </div>
+        <div id="h3r2vOutBox" hidden style="margin-top:8px"></div>
       </div>
     </div>
   </section>
