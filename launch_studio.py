@@ -95,6 +95,19 @@ def main() -> None:
             return
         import webview
 
+        try:
+            from AppKit import NSApplication, NSImage
+            from Foundation import NSProcessInfo
+            NSProcessInfo.processInfo().setProcessName_("MacAiStuidoM1")
+            app = NSApplication.sharedApplication()
+            icon_path = ROOT / "assets" / "reeldna_app_icon.png"
+            if icon_path.is_file():
+                img = NSImage.alloc().initWithContentsOfFile_(str(icon_path))
+                if img:
+                    app.setApplicationIconImage_(img)
+        except Exception:
+            pass
+
         webview.create_window(
             "MacAiStuidoM1",
             f"http://127.0.0.1:{port}/",
