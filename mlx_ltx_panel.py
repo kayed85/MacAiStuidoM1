@@ -58515,7 +58515,8 @@ def _run_h3_ref2va_job(job: dict) -> None:
     try:
         proc = subprocess.Popen(
             [mlx_bin, "--model", str(MODELS_DIR / "hyperflow-h3-ref2va-4bit"),
-             "--serve", "--port", str(port), "--skip-mem-preflight", "--os-reserve-gib", "0", "--timeout", "1800"],
+             "--serve", "--port", str(port), "--skip-mem-preflight",
+             "--os-reserve-gib", "0", "--gpu-ceiling-gib", "15", "--wired-margin-gib", "2", "--timeout", "1800"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         ok_up = False
@@ -58561,8 +58562,8 @@ def _run_h3_ref2va_job(job: dict) -> None:
             except Exception:
                 err_msg = err_body
             if he.code == 400 and ("smaller canvas" in err_msg or "fewer frames" in err_msg):
-                fb_w, fb_h = (672, 384) if w > h else ((384, 672) if h > w else (448, 448))
-                fb_f = 73
+                fb_w, fb_h = (576, 320) if w > h else ((320, 576) if h > w else (384, 384))
+                fb_f = 56
                 if (fb_w, fb_h, fb_f) != (w, h, frames):
                     push(f"[h3] RAM tight ({err_msg}) — retrying at {fb_w}x{fb_h}, {fb_f}f...")
                     w, h, frames = fb_w, fb_h, fb_f

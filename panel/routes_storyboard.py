@@ -833,7 +833,8 @@ def post_h3ref2va_generate(h, path, qs, ctype) -> None:
             port = 8299
             proc = subprocess.Popen(
                 [mlx_bin, "--model", str(_h3r2v_model_dir()), "--serve", "--port", str(port),
-                 "--skip-mem-preflight", "--os-reserve-gib", "0", "--timeout", "1800"],
+                 "--skip-mem-preflight", "--os-reserve-gib", "0",
+                 "--gpu-ceiling-gib", "15", "--wired-margin-gib", "2", "--timeout", "1800"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             ok_up = False
