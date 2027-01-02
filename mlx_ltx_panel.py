@@ -58452,17 +58452,17 @@ def _run_h3_ref2va_job(job: dict) -> None:
     tier = H3_TIERS.get(tier_key, {})
     req_w = int(p.get("width") or tier.get("width") or 832)
     req_h = int(p.get("height") or tier.get("height") or 480)
-    if req_w > req_h:
-        w, h = 832, 480
-    elif req_h > req_w:
-        w, h = 480, 832
-    else:
-        w, h = 512, 512
-
     length_str = str(p.get("h3_length") or tier.get("length") or "3s")
     frames = 121 if "5" in length_str else 73
     quality_str = str(p.get("h3_quality") or tier.get("quality") or "draft").lower()
     want_720p = bool(tier.get("fast_hd") or quality_str in ("fast_hd", "high_720p") or "720" in tier_key)
+    use_compact_canvas = quality_str in ("ultra_fast_draft", "fast_draft", "draft") or "draft" in tier_key
+    if req_w > req_h:
+        w, h = (672, 384) if use_compact_canvas else (832, 480)
+    elif req_h > req_w:
+        w, h = (384, 672) if use_compact_canvas else (480, 832)
+    else:
+        w, h = (448, 448) if use_compact_canvas else (512, 512)
     default_steps = 4 if ("ultra" in tier_key or "ultra" in quality_str) else (
         8 if quality_str in ("high", "high_720p") else 6
     )
@@ -58515,7 +58515,7 @@ def _run_h3_ref2va_job(job: dict) -> None:
     try:
         proc = subprocess.Popen(
             [mlx_bin, "--model", str(MODELS_DIR / "hyperflow-h3-ref2va-4bit"),
-             "--serve", "--port", str(port), "--skip-mem-preflight", "--timeout", "1800"],
+             "--serve", "--port", str(port), "--skip-mem-preflight", "--os-reserve-gib", "0", "--timeout", "1800"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         ok_up = False
@@ -58532,33 +58532,49 @@ def _run_h3_ref2va_job(job: dict) -> None:
         if not ok_up:
             raise RuntimeError("Could not start mlx-serve on port 8299.")
 
-        req_body: dict = {
-            "prompt": prompt,
-            "width": w,
-            "height": h,
-            "frames": frames,
-            "steps": steps,
-            "stream": False,
-        }
-        if ref_images:
-            req_body["ref_images"] = ref_images
-
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/v1/video/generations",
-            data=json.dumps(req_body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
+        def _call_mlx(cw: int, ch: int, cframes: int) -> dict:
+            req_body: dict = {
+                "prompt": prompt,
+                "width": cw,
+                "height": ch,
+                "frames": cframes,
+                "steps": steps,
+                "stream": False,
+            }
+            if ref_images:
+                req_body["ref_images"] = ref_images
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/video/generations",
+                data=json.dumps(req_body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             with urllib.request.urlopen(req, timeout=1800) as resp:
-                out_json = json.loads(resp.read().decode("utf-8"))
+                return json.loads(resp.read().decode("utf-8"))
+
+        try:
+            out_json = _call_mlx(w, h, frames)
         except urllib.error.HTTPError as he:
             err_body = he.read().decode("utf-8", errors="replace")
             try:
                 err_msg = json.loads(err_body).get("error", {}).get("message") or err_body
             except Exception:
                 err_msg = err_body
-            raise RuntimeError(f"mlx-serve HTTP {he.code}: {err_msg}") from he
+            if he.code == 400 and ("smaller canvas" in err_msg or "fewer frames" in err_msg):
+                fb_w, fb_h = (672, 384) if w > h else ((384, 672) if h > w else (448, 448))
+                fb_f = 73
+                if (fb_w, fb_h, fb_f) != (w, h, frames):
+                    push(f"[h3] RAM tight ({err_msg}) — retrying at {fb_w}x{fb_h}, {fb_f}f...")
+                    w, h, frames = fb_w, fb_h, fb_f
+                    try:
+                        out_json = _call_mlx(w, h, frames)
+                    except urllib.error.HTTPError as he2:
+                        eb2 = he2.read().decode("utf-8", errors="replace")
+                        raise RuntimeError(f"mlx-serve HTTP {he2.code}: {eb2}") from he2
+                else:
+                    raise RuntimeError(f"mlx-serve HTTP {he.code}: {err_msg}") from he
+            else:
+                raise RuntimeError(f"mlx-serve HTTP {he.code}: {err_msg}") from he
 
         if out_json.get("format") != "rgb8" or not out_json.get("data"):
             err = out_json.get("error", {}).get("message") if isinstance(out_json.get("error"), dict) else "Unexpected mlx-serve response"
