@@ -1016,8 +1016,26 @@ def post_prompt_enhance(h, path, qs, ctype) -> None:
     # and then runs the result through the same stillness-cleanup + word-cap
     # every other a2v prompt gets before it reaches the engine.
     a2v_mode = (mode == "a2v")
+    image_mode = (mode == "image")
     design_layout_mode = (mode == "design_layout")
-    if a2v_mode:
+    if image_mode:
+        # Map Arabic/English ordinal image references to exact FLUX/Image Studio ref tokens
+        for pat, tok in (
+            (r"الصورة\s*(?:الأولى|الاولى|1)", "ref 1"),
+            (r"الصورة\s*(?:الثانية|الثانيه|2)", "ref 2"),
+            (r"الصورة\s*(?:الثالثة|الثالثه|3)", "ref 3"),
+            (r"الصورة\s*(?:الرابعة|الرابعه|4)", "ref 4"),
+            (r"\bimage\s*1\b", "ref 1"),
+            (r"\bimage\s*2\b", "ref 2"),
+            (r"\bimage\s*3\b", "ref 3"),
+        ):
+            user_prompt = P.re.sub(pat, tok, user_prompt, flags=P.re.I)
+        user_prompt = (
+            "Translate to concise English image-edit prompt. Preserve every 'ref N' token "
+            "exactly and do NOT invent different clothes, bags, or audio: " + user_prompt
+        )
+        mode = "i2v"
+    elif a2v_mode:
         mode = "i2v"
     elif mode not in ("t2v", "i2v", "design_layout"):
         mode = "t2v"
@@ -1112,6 +1130,9 @@ def post_prompt_enhance(h, path, qs, ctype) -> None:
     if not isinstance(enhanced_raw, str):
         h._json({"error": "Gemma returned an invalid enhanced prompt"}, 500); return
     enhanced = enhanced_raw.strip()
+    if image_mode:
+        enhanced = P.re.sub(r"\s*Audio:.*$", "", enhanced, flags=P.re.I | P.re.S).strip()
+        enhanced = P.re.sub(r"^Style:\s*[^.]+\.\s*", "", enhanced, flags=P.re.I).strip()
     if a2v_mode:
         # Same law every other a2v prompt goes through (storyboard.a2v_prompt):
         # stillness words out, capped to the direction word budget, the
