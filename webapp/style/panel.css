@@ -22953,3 +22953,10 @@ body[data-workflow="grade"] .grade-page:not([hidden]) { display: grid; grid-colu
   border-radius: 5px;
   margin-top: 2px;
 }
+
+/* ---- Allow selecting & copying text in Logs and Toasts ---- */
+#log, .log, #tab-logs, #tab-logs *, .phos-toast, .phos-toast * {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  cursor: text;
+}

@@ -967,7 +967,34 @@ async function freeGradeApply(btn) {
   }
 }
 
+function phosCopyLogs() {
+  const el = document.getElementById('log');
+  const txt = (el && el.textContent) || '';
+  if (!txt.trim()) return;
+  const done = () => { if (typeof phosToast === 'function') phosToast('تم نسخ السجل إلى الحافظة 📋'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      ta.remove();
+      done();
+    });
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    done();
+  }
+}
+
 Object.assign(globalThis, {
+  phosCopyLogs,
   freeGradeOpen, freeGradeClose, freeGradePick, freeGradeCubePicked, freeGradeApply,
   templatesPageEnter, otvPageRender, otvOnEngineChange, otvPageFilter, otvPageTogglePreview, otvToggleCardLang, otvPageCreate, otvPageSendToImage, otvPageToWorkflow,
   otvToggleFit, otvOpenMediaModal, otvCloseMediaModal,
